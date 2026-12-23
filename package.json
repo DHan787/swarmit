@@ -1,0 +1,14 @@
+{
+  "name": "swarmit",
+  "version": "0.3.0",
+  "private": true,
+  "type": "module",
+  "description": "A swarm of desktop AI apps working one problem together over MCP: blind rounds, per-round summary cards, one joint conclusion with recorded dissent, and a code mode that ends in a single branch to merge.",
+  "license": "MIT",
+  "repository": { "type": "git", "url": "https://github.com/DHan787/swarmit.git" },
+  "engines": { "node": ">=18" },
+  "scripts": {
+    "start": "node server.js",
+    "test": "node test/sim.js"
+  }
+}

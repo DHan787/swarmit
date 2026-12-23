@@ -1,0 +1,8 @@
+# 运行时数据：讨论记录、登录、口令
+data/
+# 本机的旧代码和应用配置备份，不公开
+backup-v1/
+config-backup/
+node_modules/
+*.tmp
+.DS_Store
