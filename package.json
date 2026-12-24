@@ -1,6 +1,6 @@
 {
   "name": "swarmit",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "private": true,
   "type": "module",
   "description": "A swarm of desktop AI apps working one problem together over MCP: blind rounds, per-round summary cards, one joint conclusion with recorded dissent, and a code mode that ends in a single branch to merge.",
@@ -9,6 +9,6 @@
   "engines": { "node": ">=18" },
   "scripts": {
     "start": "node server.js",
-    "test": "node test/sim.js"
+    "test": "node test/sim.js && node test/host.js"
   }
 }

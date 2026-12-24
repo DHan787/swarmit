@@ -2,368 +2,463 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#14161a" media="(prefers-color-scheme: dark)">
 <title>Swarmit</title>
 <style>
+  /* Yellow (--call) means one thing only: it is your turn. Seat colors belong to the AIs. Everything else is ink on paper. */
   :root {
-    --bg: #f6f5f2; --panel: #fff; --ink: #1d1d1b; --muted: #6b6a66; --line: #e3e1db;
-    --A: #2f6fdb; --B: #d9731f; --C: #2a9a5b; --D: #8a4fd1; --E: #c23b7a; --F: #1f8a8a;
-    --ok: #2a9a5b; --bad: #c8412f; --hold: #a08419; --accent: #1d1d1b; --alert: #fdecea;
+    color-scheme: light dark;
+    --paper: #fff; --mist: #f2f4f7; --ink: #15171c; --grey: #596273; --line: #e1e5ea; --faint: #b9c0ca;
+    --call: #ffd02e; --on-call: #15171c; --ok: #1f7a4d; --bad: #c4321f; --link: #2456d6; --ins: #dcf3e5; --del: #fbe3df;
+    --A: #2f6fdb; --B: #b85a12; --C: #1f7f4b; --D: #7d45c4; --E: #b52f6e; --F: #16777a;
+    --mono: "Cascadia Mono", Consolas, ui-monospace, Menlo, monospace;
   }
   @media (prefers-color-scheme: dark) {
-    :root { --bg: #161615; --panel: #1f1f1d; --ink: #ecebe7; --muted: #9a9892; --line: #33322f;
-      --A: #6d9cf0; --B: #f0a05c; --C: #5cc98a; --D: #b48cf0; --E: #ec7bb0; --F: #5cc6c6;
-      --ok: #5cc98a; --bad: #ef7a68; --hold: #d9bb52; --accent: #ecebe7; --alert: #3a201c; }
+    :root { --paper: #14161a; --mist: #1e2127; --ink: #e9ebef; --grey: #a0a8b5; --line: #2c3038; --faint: #565e6b;
+      --ok: #5cc98a; --bad: #f0806e; --link: #8fb0ff; --ins: #1c3a2a; --del: #45221d;
+      --A: #7ba6f5; --B: #f0a05c; --C: #5cc98a; --D: #b792f0; --E: #ec7bb0; --F: #5cc6c6; }
   }
   * { box-sizing: border-box; }
-  body { margin: 0; background: var(--bg); color: var(--ink); font: 14px/1.65 system-ui, "Microsoft YaHei", sans-serif; }
-  header { position: sticky; top: 0; z-index: 5; display: flex; gap: 14px; align-items: center; flex-wrap: wrap;
-    padding: 10px 20px; background: var(--panel); border-bottom: 1px solid var(--line); }
-  header h1 { font-size: 16px; margin: 0; letter-spacing: .05em; }
-  .pill { display: inline-block; padding: 2px 10px; border-radius: 99px; border: 1px solid var(--line); font-size: 13px; white-space: nowrap; }
-  .pill.user { background: var(--bad); color: #fff; border-color: var(--bad); }
-  .badge { display: inline-block; padding: 0 8px; border-radius: 99px; border: 1px solid var(--line); font-size: 12px; color: var(--muted); white-space: nowrap; }
-  #seats { display: flex; gap: 10px; flex-wrap: wrap; }
-  .seat { display: flex; align-items: center; gap: 5px; font-size: 13px; }
-  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--line); }
-  .dot.on { background: var(--hold); } .dot.wait { background: var(--ok); }
-  .spacer { flex: 1; }
-  a { color: inherit; }
-  .layout { max-width: 1240px; margin: 0 auto; padding: 16px 20px 120px; display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 16px; align-items: start; }
-  @media (max-width: 920px) { .layout { grid-template-columns: 1fr; } }
-  .stack { display: grid; gap: 14px; }
-  section { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; }
-  section[hidden], [hidden] { display: none !important; }
-  h2 { font-size: 14px; margin: 0 0 8px; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
-  .hint { font-weight: normal; color: var(--muted); font-size: 12px; }
-  textarea, input[type=text], input[type=number], input[type=password] { width: 100%; font: inherit; color: inherit; background: var(--bg);
-    border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; }
-  textarea { resize: vertical; }
-  button { font: inherit; cursor: pointer; border-radius: 6px; padding: 4px 12px; border: 1px solid var(--line); background: var(--bg); color: inherit; }
-  button.primary { background: var(--accent); color: var(--bg); border-color: var(--accent); }
-  button.danger { color: var(--bad); }
-  button:disabled { opacity: .45; cursor: default; }
-  .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
-  .pre { white-space: pre-wrap; word-break: break-word; }
-  .muted { color: var(--muted); }
-  .who { font-weight: 600; color: var(--sc); }
-  .app { color: var(--muted); font-weight: normal; font-size: 12px; }
+  [hidden] { display: none !important; }
+  html { scrollbar-gutter: stable; }
+  body { margin: 0; min-height: 100dvh; display: flex; flex-direction: column; background: var(--paper); color: var(--ink);
+    font: 16px/1.75 "Segoe UI Variable Text", "Segoe UI", "PingFang SC", "Microsoft YaHei UI", system-ui, sans-serif; }
+  .col { width: 100%; max-width: 768px; margin: 0 auto; padding-left: max(24px, env(safe-area-inset-left)); padding-right: max(24px, env(safe-area-inset-right)); }
+  main { flex: 1; padding-top: 24px; padding-bottom: 64px; }
+  a { color: inherit; text-underline-offset: 3px; }
+  :focus-visible { outline: 2px solid var(--link); outline-offset: 2px; border-radius: 4px; }
+  h1, h2, h3, p { margin: 0; }
+  h1 { font-size: 24px; line-height: 1.4; font-weight: 700; text-wrap: pretty; overflow-wrap: anywhere; white-space: pre-wrap; }
+  h1.long { font-size: 18px; line-height: 1.6; }
+  h2 { font-size: 18px; line-height: 1.5; font-weight: 700; }
+  h3 { font-size: 14px; line-height: 1.6; font-weight: 700; }
+  .m { color: var(--grey); font-size: 14px; }
+  .bad { color: var(--bad); } .ok { color: var(--ok); }
+  .grow { flex: 1; }
+  .row { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; }
+  .seat { font-weight: 700; color: var(--sc); white-space: nowrap; }
+  .app { color: var(--grey); font-weight: 400; font-size: 14px; }
 
-  /* Needs you */
-  #needs { position: sticky; top: 52px; z-index: 4; background: var(--alert); border: 2px solid var(--bad); }
-  #needs h2 { color: var(--bad); font-size: 15px; }
-  .need { padding: 10px 0; border-top: 1px solid color-mix(in srgb, var(--bad) 30%, transparent); display: grid; gap: 6px; }
-  .need:first-of-type { border-top: 0; padding-top: 0; }
-  .need .q { font-size: 15px; }
+  button, select, input, textarea { font: inherit; color: inherit; }
+  button, .btn { min-height: 36px; padding: 0 14px; font-size: 15px; line-height: 1.3; border: 1px solid var(--faint); border-radius: 8px; background: transparent; cursor: pointer;
+    touch-action: manipulation; text-decoration: none; display: inline-flex; align-items: center; gap: 6px; }
+  button:hover, .btn:hover { background: var(--mist); border-color: var(--grey); }
+  button.primary { background: var(--ink); color: var(--paper); border-color: var(--ink); font-weight: 700; }
+  button.primary:hover { background: color-mix(in srgb, var(--ink) 85%, var(--paper)); }
+  button.quiet { border-color: transparent; padding: 0 8px; color: var(--grey); }
+  button.quiet:hover { color: var(--ink); }
+  button[aria-pressed=true] { background: var(--mist); border-color: var(--grey); }
+  textarea, input[type=text], input[type=number], input[type=password], select { background: var(--paper); border: 1px solid var(--faint); border-radius: 8px; padding: 6px 10px; }
+  textarea { width: 100%; line-height: 1.6; resize: vertical; field-sizing: content; max-height: 45dvh; display: block; }
+  textarea:hover, input:hover, select:hover { border-color: var(--grey); }
+  ::placeholder { color: var(--grey); opacity: 1; }
+  code { font: 14px/1.5 var(--mono); background: var(--mist); padding: 1px 5px; border-radius: 4px; overflow-wrap: anywhere; }
+  pre { margin: 8px 0; padding: 12px; background: var(--mist); border-radius: 8px; font: 13px/1.55 var(--mono); overflow: auto; }
+  svg.i { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 
-  /* Question and current state */
-  #topic .q { font-size: 17px; font-weight: 600; }
-  .nowline { margin-top: 10px; padding: 8px 12px; border-radius: 8px; background: var(--bg); font-size: 15px; }
-  .nowline b { color: var(--muted); font-weight: normal; font-size: 13px; margin-right: 6px; }
+  .top { border-bottom: 1px solid var(--line); }
+  .top .col { display: flex; align-items: center; gap: 4px; min-height: 52px; }
+  .top a { text-decoration: none; padding: 6px 10px; border-radius: 8px; font-size: 15px; white-space: nowrap; }
+  .top a:hover { background: var(--mist); }
+  .top a[aria-current] { font-weight: 700; }
+  .top .brand { font-size: 17px; font-weight: 700; margin-left: -10px; }
+  .menu { position: relative; }
+  .menu > summary { list-style: none; cursor: pointer; padding: 9px; border-radius: 8px; display: flex; }
+  .menu > summary::-webkit-details-marker { display: none; }
+  .menu > summary:hover, .menu[open] > summary { background: var(--mist); }
+  .pop { position: absolute; right: 0; top: 44px; z-index: 10; min-width: 220px; padding: 6px; background: var(--paper); border: 1px solid var(--faint); border-radius: 10px; box-shadow: 0 8px 24px #0002; }
+  .pop button { width: 100%; border: 0; justify-content: flex-start; text-align: left; white-space: nowrap; min-height: 40px; }
+  .pop .who { padding: 6px 14px; border-top: 1px solid var(--line); margin-top: 6px; }
+  .strip { display: block; background: var(--mist); text-decoration: none; font-size: 15px; }
+  .strip .col { display: flex; gap: 8px; padding-top: 8px; padding-bottom: 8px; }
+  .strip .t { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+  .strip:hover .t { text-decoration: underline; }
 
-  /* Conclusion */
-  #conclusion { border: 2px solid var(--ink); }
-  .draft { font-size: 15px; padding: 4px 0 8px; }
-  .votes { display: grid; grid-template-columns: max-content max-content 1fr; gap: 4px 10px; padding-top: 10px; border-top: 1px dashed var(--line); font-size: 13px; }
-  .yes { color: var(--ok); font-weight: 600; } .no { color: var(--bad); font-weight: 600; }
+  /* Progress: one line per AI; the lines draw closer as disagreements shrink and become one when the draft is written */
+  .flow { position: relative; margin: 20px 0 12px; }
+  .flow svg { display: block; width: 100%; overflow: visible; }
+  .flow .lab { position: absolute; transform: translateX(-50%); font-size: 13px; line-height: 20px; color: var(--grey); white-space: nowrap; }
+  .flow .lab.now { color: var(--ink); font-weight: 700; }
+  .flow .name { position: absolute; left: 0; transform: translateY(-50%); font-size: 13px; line-height: 20px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .flow .name .app { font-size: 13px; }
+  .busy { animation: busy 1.8s ease-in-out infinite; }
+  @keyframes busy { 50% { opacity: .25; } }
+  @media (prefers-reduced-motion: reduce) { .busy { animation: none; } * { scroll-behavior: auto !important; } }
 
-  /* Rounds */
-  .round .rhead { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; cursor: pointer; }
-  .round .rhead b { font-size: 15px; }
-  .round.old .body { display: none; }
-  .round.old.open .body { display: block; }
-  .round.cur { border-color: var(--ink); }
-  .cnt-ok { color: var(--ok); font-size: 12px; } .cnt-bad { color: var(--bad); font-size: 12px; }
-  .sumnow { margin: 8px 0; font-size: 15px; }
-  .two { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
-  @media (max-width: 700px) { .two { grid-template-columns: 1fr; } }
-  .two h3 { font-size: 13px; margin: 0 0 4px; }
-  .two ul { margin: 0; padding-left: 0; list-style: none; }
-  .two li { padding: 3px 0 3px 20px; position: relative; }
-  .two li::before { position: absolute; left: 0; font-weight: 700; }
-  .agreed h3, .agreed li::before { color: var(--ok); } .agreed li::before { content: "✓"; }
-  .disputes h3, .disputes li::before { color: var(--bad); } .disputes li::before { content: "✗"; }
-  .two li.none { padding-left: 0; } .two li.none::before { content: none; }
-  .focus { margin-top: 8px; padding: 6px 10px; border-left: 3px solid var(--hold); background: var(--bg); }
-  .flag { color: var(--hold); font-size: 13px; margin-top: 6px; }
-  .chips { display: flex; gap: 8px; flex-wrap: wrap; margin: 6px 0; }
-  .chip { border: 1px solid var(--sc); color: var(--sc); border-radius: 99px; padding: 0 10px; font-size: 13px; }
-  .chip.done { background: var(--sc); color: var(--panel); }
-  details.raw { margin-top: 10px; }
-  details.raw summary { cursor: pointer; color: var(--muted); font-size: 13px; }
-  .msg { border-left: 3px solid var(--sc); padding: 4px 10px; margin: 8px 0; }
-  .msg .meta { font-size: 12px; color: var(--muted); }
-  .aside { margin-top: 8px; padding: 6px 10px; border-radius: 6px; background: var(--bg); font-size: 13px; }
+  .block { margin-top: 28px; }
+  .block > h3 { margin: 16px 0 2px; }
+  .lead { font-size: 17px; }
+  .plain { list-style: none; margin: 0; padding: 0; }
+  .plain li { padding: 3px 0; overflow-wrap: anywhere; }
+  .points { margin: 0; padding-left: 20px; } .points li { padding: 2px 0; overflow-wrap: anywhere; } .points li::marker { color: var(--faint); }
+  .md { overflow-wrap: anywhere; }
+  .md > * + * { margin-top: 10px; }
+  .md h3 { font-size: 16px; margin-top: 20px; }
+  .md .it { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 8px; margin-top: 6px; padding-left: calc(var(--d, 0) * 20px); }
+  .md .it > :first-child { font-variant-numeric: tabular-nums; color: var(--grey); }
+  .md blockquote { margin-left: 0; margin-right: 0; padding-left: 14px; border-left: 3px solid var(--line); color: var(--grey); }
+  .md hr { border: 0; border-top: 1px solid var(--line); }
+  .md .tb { overflow-x: auto; }
+  .md table { border-collapse: collapse; font-size: 15px; }
+  .md th, .md td { text-align: left; vertical-align: top; padding: 6px 12px 6px 0; border-bottom: 1px solid var(--line); }
+  .cmp { white-space: pre-wrap; overflow-wrap: anywhere; }
+  .cmp ins { background: var(--ins); text-decoration: none; } .cmp del { background: var(--del); color: var(--grey); }
+  .votes { margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--line); }
+  .votes li { display: grid; grid-template-columns: max-content max-content minmax(0, 1fr); gap: 0 12px; }
 
-  .qrow { display: grid; grid-template-columns: 22px 1fr auto; gap: 8px; align-items: center; padding: 6px 0; border-bottom: 1px solid var(--line); font-size: 13px; }
-  .qrow:last-child { border-bottom: 0; }
-  .qrow .q { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .hrow { padding: 6px 0; border-bottom: 1px solid var(--line); font-size: 13px; }
-  .hrow:last-child { border-bottom: 0; }
-  .tasks { display: grid; grid-template-columns: max-content max-content 1fr max-content; gap: 4px 10px; font-size: 13px; align-items: baseline; margin: 8px 0; }
-  .tasks .sub { grid-column: 3 / 5; color: var(--muted); font-size: 12px; }
-  pre.diff { max-height: 480px; overflow: auto; font: 12px/1.45 ui-monospace, Consolas, monospace; background: var(--bg); padding: 8px; border-radius: 6px; margin: 6px 0 0; }
-  pre.diff .add { color: var(--ok); } pre.diff .del { color: var(--bad); } pre.diff .hunk { color: var(--muted); }
-  select { font: inherit; color: inherit; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 4px 6px; }
-  code { background: var(--bg); padding: 1px 6px; border-radius: 4px; border: 1px solid var(--line); }
-  #login { position: fixed; inset: 0; z-index: 20; background: var(--bg); display: grid; place-items: center; }
-  #login form { width: min(360px, 90vw); display: grid; gap: 10px; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 20px; }
-  #toast { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); background: var(--ink); color: var(--bg);
-    padding: 8px 16px; border-radius: 8px; opacity: 0; transition: opacity .2s; pointer-events: none; z-index: 30; }
+  /* One row per thing; open it to read the rest */
+  .rows { border-top: 1px solid var(--line); margin-top: 8px; }
+  .rows details { border-bottom: 1px solid var(--line); }
+  .rows summary, .item { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 16px; align-items: baseline; padding: 11px 0; cursor: pointer; list-style: none; text-decoration: none; }
+  .rows summary::-webkit-details-marker { display: none; }
+  .rows summary { grid-template-columns: 8px minmax(0, 1fr) auto; column-gap: 12px; }
+  .rows summary::before { content: ""; width: 7px; height: 7px; border: solid var(--grey); border-width: 0 1.5px 1.5px 0; transform: translateY(-2px) rotate(-45deg); }
+  .rows details[open] > summary::before { transform: translateY(-3px) rotate(45deg); }
+  .rows summary:hover .t, .item:hover .t { text-decoration: underline; text-underline-offset: 3px; }
+  .rows .t { overflow-wrap: anywhere; }
+  .rows summary .s { grid-column: 2 / -1; } .item .s { grid-column: 1 / -1; }
+  .rows .s { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .rows .in { padding: 4px 0 20px 20px; }
+  .rows .in > h3, .rows .in > p + p { margin-top: 14px; } .rows .in > h3:first-child { margin-top: 0; }
+  .rows .rows { margin-top: 12px; }
+  .rows .rows details:last-child { border-bottom: 0; }
+  .item { border-bottom: 1px solid var(--line); }
+  .item .t { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .meta { margin-top: 8px; }
+  .meta > summary, .why > summary { cursor: pointer; color: var(--grey); font-size: 14px; width: fit-content; }
+  .meta .in { padding: 8px 0 8px 16px; font-size: 15px; }
+  .why { margin: 4px 0 8px; } .why .in { padding: 4px 0 4px 16px; font-size: 15px; }
+  .diff { max-height: 70dvh; }
+  .diff .add { color: var(--ok); } .diff .del { color: var(--bad); } .diff .hunk { color: var(--grey); }
+  .cmd { display: flex; gap: 8px; align-items: center; margin: 8px 0; } .cmd pre { flex: 1; margin: 0; }
+
+  #askView h1 { margin-bottom: 12px; display: block; }
+  #askView textarea + textarea { margin-top: 8px; }
+  #fQuestion { min-height: 96px; } #fContext { min-height: 76px; }
+  #askView .tools { margin-top: 12px; }
+  #setBtn svg { width: 14px; height: 14px; transition: transform .15s; } #setBtn[aria-expanded=true] svg { transform: rotate(180deg); }
+  .seg { display: inline-flex; border: 1px solid var(--faint); border-radius: 8px; overflow: hidden; }
+  .seg label { cursor: pointer; font-size: 15px; }
+  .seg input { position: absolute; opacity: 0; pointer-events: none; }
+  .seg span { display: block; padding: 0 14px; line-height: 34px; }
+  .seg input:checked + span { background: var(--ink); color: var(--paper); }
+  .seg input:focus-visible + span { outline: 2px solid var(--link); outline-offset: -4px; }
+  .opts { margin-top: 12px; padding: 14px 16px; background: var(--mist); border-radius: 10px; display: grid; gap: 10px; font-size: 15px; }
+  .opts input[type=number] { width: 84px; } .opts label { display: inline-flex; gap: 8px; align-items: center; }
+  .opts code { background: var(--paper); }
+
+  #bar { position: sticky; bottom: 0; z-index: 5; background: var(--paper); border-top: 1px solid var(--line); padding: 12px 0 max(12px, env(safe-area-inset-bottom)); }
+  #bar .col { max-height: 60dvh; overflow: auto; }
+  #bar .ask { margin-bottom: 10px; overflow-wrap: anywhere; }
+  #bar .ask b { font-weight: 700; }
+  #bar .line { display: flex; gap: 8px; align-items: flex-end; }
+  #bar .line textarea { flex: 1; min-width: 0; min-height: 40px; resize: none; }
+  #bar .line button { min-height: 40px; white-space: nowrap; }
+  #bar.call { background: var(--call); color: var(--on-call); border-color: var(--call); }
+  #bar.call .m { color: #4a4210; }
+  #bar.call button, #bar.call .btn { border-color: var(--on-call); color: var(--on-call); }
+  #bar.call button:hover, #bar.call .btn:hover { background: #0001; }
+  #bar.call button.primary { background: var(--on-call); color: #fff; }
+  #bar.call button.primary:hover { background: #33363f; }
+  #bar.call textarea { background: #fff; color: #15171c; border-color: var(--on-call); }
+  #bar.call ::placeholder { color: #596273; }
+  #bar.call :focus-visible { outline-color: var(--on-call); }
+
+  #login { position: fixed; inset: 0; z-index: 20; background: var(--paper); display: grid; place-items: center; padding: 24px; }
+  #login form { width: min(340px, 100%); display: grid; gap: 12px; }
+  #login label { display: grid; gap: 4px; font-size: 14px; }
+  dialog { width: min(520px, calc(100vw - 32px)); border: 1px solid var(--faint); border-radius: 12px; padding: 24px; background: var(--paper); color: var(--ink); overscroll-behavior: contain; }
+  dialog::backdrop { background: #0006; }
+  dialog dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 8px 16px; margin: 16px 0; } dialog dd { margin: 0; }
+  #toast { position: fixed; bottom: 96px; left: 50%; transform: translateX(-50%); max-width: calc(100vw - 32px); background: var(--ink); color: var(--paper); padding: 8px 16px; border-radius: 8px;
+    font-size: 15px; opacity: 0; transition: opacity .2s; pointer-events: none; z-index: 30; }
   #toast.show { opacity: 1; }
+
+  @media (pointer: coarse) { .meta > summary, .why > summary { padding: 8px 0; } button, .btn, #bar .line button, #bar .line textarea { min-height: 44px; } .seg span { line-height: 42px; } .menu > summary { padding: 13px; } }
+  @media (max-width: 560px) {
+    .col { padding-left: 16px; padding-right: 16px; }
+    main { padding-top: 16px; }
+    h1 { font-size: 20px; } h1.long { font-size: 17px; }
+    .top a { padding: 6px 8px; }
+    #bar .line.wrap { flex-wrap: wrap; } #bar .line.wrap textarea { flex-basis: 100%; } #bar .line.wrap button { flex: 1; justify-content: center; }
+    #askView .tools #fStart { width: 100%; justify-content: center; }
+    .votes li { grid-template-columns: max-content minmax(0, 1fr); } .votes li > :nth-child(3) { grid-column: 1 / -1; }
+  }
 </style>
 </head>
 <body>
-<div id="login" hidden>
-  <form id="loginForm">
-    <div class="row"><h2 style="font-size:16px;margin:0">Swarmit</h2><span class="spacer"></span><button type="button" class="langBtn" style="font-size:12px;padding:2px 8px"></button></div>
-    <div class="muted" data-i18n="loginIntro"></div>
-    <input id="lPass" type="password" data-i18n-ph="loginPass" autocomplete="current-password">
-    <input id="lNick" type="text" data-i18n-ph="loginNick" maxlength="20">
-    <button class="primary" type="submit" data-i18n="loginEnter"></button>
-  </form>
-</div>
+<header class="top"><div class="col">
+  <a class="brand" href="#/" translate="no">Swarmit</a>
+  <span class="grow"></span>
+  <a id="navNew" href="#/new" data-i18n="navNew"></a>
+  <a id="navAll" href="#/all" data-i18n="navAll"></a>
+  <details class="menu" id="menu">
+    <summary data-i18n-aria="more"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h.01M12 12h.01M19 12h.01" stroke-width="3"/></svg></summary>
+    <div class="pop" id="menuBody"></div>
+  </details>
+</div></header>
+<a id="strip" class="strip" href="#/" hidden></a>
 
-<header>
-  <h1>Swarmit</h1>
-  <span id="status" class="pill" data-i18n="noRoom"></span>
-  <div id="seats"></div>
-  <span class="spacer"></span>
-  <button id="notifyBtn" hidden></button>
-  <span id="meBox" class="muted" style="font-size:13px"></span>
-  <a id="exportLink" href="#" hidden style="font-size:13px" data-i18n="exportRoom"></a>
-  <button type="button" class="langBtn" style="font-size:12px;padding:2px 8px"></button>
-</header>
-
-<div class="layout">
-  <div class="stack">
-    <section id="needs" hidden></section>
-    <section id="proposals" hidden></section>
-    <section id="topic" hidden></section>
-    <section id="codeBox" hidden></section>
-    <section id="conclusion" hidden></section>
-    <div id="rounds" class="stack"></div>
-    <section id="empty">
-      <h2 data-i18n="emptyTitle"></h2>
-      <div class="muted" data-i18n="emptyBody"></div>
-    </section>
-  </div>
-
-  <div class="stack">
-    <section id="noteBox" hidden>
-      <h2><span data-i18n="noteTitle"></span> <span class="hint" data-i18n="noteHint"></span></h2>
-      <textarea id="noteText" data-keep="note" rows="2" maxlength="1000" data-i18n-ph="notePh"></textarea>
-      <div class="row" style="margin-top:6px">
-        <button id="noteSend" data-i18n="send"></button>
-        <span class="spacer"></span>
-        <button id="forceBtn" hidden data-i18n="force" data-i18n-title="forceTitle"></button>
-        <button class="danger" id="cancelRoom" data-i18n="cancelRoom"></button>
+<main class="col">
+  <section id="askView" hidden>
+    <h1><label for="fQuestion" data-i18n="askTitle"></label></h1>
+    <textarea id="fQuestion" name="question" rows="3" maxlength="2000" data-i18n-ph="questionPh" aria-describedby="askErr"></textarea>
+    <textarea id="fContext" name="context" rows="3" maxlength="4000" data-i18n-ph="contextPh" data-i18n-aria="contextPh" hidden></textarea>
+    <p id="askErr" class="bad" role="alert"></p>
+    <div class="row tools">
+      <div class="seg" role="radiogroup" data-i18n-aria="modeAria">
+        <label><input type="radio" name="fMode" value="discuss" checked><span data-i18n="modeDiscuss"></span></label>
+        <label><input type="radio" name="fMode" value="code"><span data-i18n="modeCode"></span></label>
       </div>
-    </section>
-
-    <section>
-      <h2><span data-i18n="submitTitle"></span> <span class="hint" data-i18n="submitHint"></span></h2>
-      <div style="display:grid;gap:8px">
-        <div class="row" style="font-size:13px">
-          <label><input type="radio" name="fMode" value="discuss" checked> <span data-i18n="modeDiscuss"></span></label>
-          <label><input type="radio" name="fMode" value="code"> <span data-i18n="modeCode"></span></label>
-          <span id="fCodeOpts" hidden class="row" style="gap:6px"><span data-i18n="repo"></span> <select id="fRepo"></select> <span data-i18n="basedOn"></span> <input id="fBase" type="text" style="width:110px" data-i18n-ph="branch"></span>
-        </div>
-        <div id="fCodeHint" hidden class="muted" style="font-size:12px"></div>
-        <textarea id="fQuestion" rows="3" maxlength="2000" data-i18n-ph="questionPh"></textarea>
-        <textarea id="fContext" rows="2" maxlength="4000" data-i18n-ph="contextPh"></textarea>
-        <div class="row" style="font-size:13px">
-          <label><span data-i18n="roundsPre"></span> <input id="fRounds" type="number" value="5" min="1" style="width:56px"> <span data-i18n="roundsPost"></span></label>
-          <label class="muted"><input id="fRoundsInf" type="checkbox"> <span data-i18n="unlimited"></span></label>
-          <span class="spacer"></span>
-          <label><span data-i18n="discLang"></span> <select id="fLang"><option value="zh">中文</option><option value="en">English</option></select></label>
-        </div>
-        <div class="row" style="font-size:13px">
-          <label><span data-i18n="maxPre"></span><input id="fMax" type="number" value="400" min="50" style="width:70px"> <span id="fUnit"></span></label>
-          <label class="muted"><input id="fMaxInf" type="checkbox"> <span data-i18n="unlimited"></span></label>
-          <span class="spacer"></span>
-          <button class="primary" id="fStart" data-i18n="submit"></button>
-        </div>
-        <div class="muted" style="font-size:12px" data-i18n="submitNote"></div>
+      <button type="button" id="ctxBtn" class="quiet" data-i18n="addContext"></button>
+      <button type="button" id="setBtn" class="quiet" aria-expanded="false" aria-controls="setBox"></button>
+      <button type="button" class="primary" id="fStart" style="margin-left:auto"></button>
+    </div>
+    <div id="codeBox" class="opts" hidden>
+      <div class="row" id="repoRow">
+        <label><span data-i18n="repo"></span> <select id="fRepo"></select></label>
+        <label><span data-i18n="basedOn"></span> <input id="fBase" type="text" size="16" autocomplete="off" spellcheck="false"></label>
       </div>
-    </section>
+      <div id="codeHint" class="m"></div>
+    </div>
+    <div id="setBox" class="opts" hidden>
+      <div class="row"><label><span data-i18n="roundsPre"></span> <input id="fRounds" type="number" inputmode="numeric" value="5" min="1"> <span data-i18n="roundsPost"></span></label>
+        <label><input id="fRoundsInf" type="checkbox"> <span data-i18n="unlimited"></span></label></div>
+      <div class="row"><label><span data-i18n="maxPre"></span> <input id="fMax" type="number" inputmode="numeric" value="400" min="50" step="50"> <span id="fUnit"></span></label>
+        <label><input id="fMaxInf" type="checkbox"> <span data-i18n="unlimited"></span></label></div>
+      <div class="row"><label><span data-i18n="discLang"></span> <select id="fLang"><option value="zh">中文</option><option value="en">English</option></select></label></div>
+      <div class="m" data-i18n="submitNote"></div>
+    </div>
+    <div id="connect" class="block"></div>
+  </section>
+  <div id="page"></div>
+</main>
+<div id="bar" hidden><div class="col" id="barIn"></div></div>
 
-    <section id="queueBox" hidden></section>
-
-    <section>
-      <details id="historyDetails">
-        <summary style="cursor:pointer"><b data-i18n="history"></b></summary>
-        <div id="historyList" class="muted" style="margin-top:8px"></div>
-      </details>
-    </section>
-
-    <section id="adminInfo" hidden></section>
-  </div>
-</div>
-<div id="toast"></div>
+<div id="login" hidden><form id="loginForm">
+  <div class="row"><h2 translate="no">Swarmit</h2><span class="grow"></span><button type="button" class="quiet" data-act="lang" id="loginLang"></button></div>
+  <p class="m" data-i18n="loginIntro"></p>
+  <label><span data-i18n="loginPass"></span><input id="lPass" name="password" type="password" autocomplete="current-password"></label>
+  <label><span data-i18n="loginNick"></span><input id="lNick" name="nickname" type="text" maxlength="20" autocomplete="nickname"></label>
+  <button class="primary" type="submit" data-i18n="loginEnter" style="justify-content:center"></button>
+</form></div>
+<dialog id="lan" aria-labelledby="lanTitle"></dialog>
+<div id="toast" role="status"></div>
 
 <script>
-// ---------- UI language (each browser picks its own; the discussion language is chosen per submission) ----------
-let uiLang = localStorage.getItem('swarmit_lang');
+// ---------- Language: each browser picks its own; the discussion language is chosen per submission ----------
+const store = { get: (k) => { try { return localStorage.getItem(k); } catch { return null; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch {} } };
+let uiLang = store.get('swarmit_lang');
 if (uiLang !== 'zh' && uiLang !== 'en') uiLang = String(navigator.language || '').toLowerCase().startsWith('zh') ? 'zh' : 'en';
 const tr = (zh, en) => (uiLang === 'en' ? en : zh);
-const nickName = (n) => (n === '本机' ? tr('本机', 'Host') : n); // 本机在英文界面里叫 Host
 const loc = () => (uiLang === 'en' ? 'en-US' : 'zh-CN');
-// Rooms from old data have no lang: they are Chinese
+// Fixed names the server uses: the host machine, the AI session hosting a discussion, and what the user said through that session
+const NICKS = { '本机': 'Host', '主持会话': 'Host session', '用户（主持转达）': 'You (via the host session)' };
+const nickName = (n) => (NICKS[n] ? tr(n, NICKS[n]) : n);
+// Rooms from old data have no lang: they are Chinese. English discussions count words, Chinese ones characters
 const roomLang = (r) => (r?.lang === 'en' ? 'en' : 'zh');
-// English discussions count words, Chinese ones count characters; the label itself is in the UI language
-const unitOf = (lang) => (lang === 'en' ? tr('词', 'words') : tr('字', 'chars'));
+const unitOf = (lang) => (lang === 'en' ? tr('词', 'words') : tr('字', 'characters'));
 
-// Static texts: data-i18n (text), data-i18n-ph (placeholder), data-i18n-title (tooltip) → [Chinese, English]
 const STATIC = {
-  loginIntro: ['几个 AI 一起讨论你给的命题。输入口令和你的昵称。', 'Several AIs discuss the question you give them. Enter the password and your nickname.'],
-  loginPass: ['口令', 'Password'],
-  loginNick: ['昵称（别人会看到）', 'Nickname (visible to others)'],
-  loginEnter: ['进入', 'Enter'],
-  noRoom: ['没有讨论', 'No discussion'],
-  exportRoom: ['导出本场', 'Export'],
-  emptyTitle: ['还没有进行中的讨论', 'No discussion in progress'],
-  emptyBody: ['在右边写一个命题提交。AI 们会：盲答 → 一轮轮讨论（每轮一张总结卡）→ 起草一份共同结论 → 投票 → 你过目。需要你的时候这里顶部会出现红色提醒。',
-    'Submit a question in the side panel. The AIs will: answer blind → discuss round by round (one summary card per round) → draft a joint conclusion → vote → hand it to you for review. When they need you, a red alert appears at the top.'],
-  noteTitle: ['插一句', 'Chime in'],
-  noteHint: ['随时推送给所有 AI', 'Sent to all AIs right away'],
-  notePh: ['例如：成本优先，别再讨论安全', 'e.g. Cost comes first; stop debating security'],
-  send: ['发送', 'Send'],
-  force: ['不等了', 'Move on'],
-  forceTitle: ['不等还没交的 AI', "Don't wait for the AIs that haven't submitted"],
-  cancelRoom: ['取消本场', 'Cancel discussion'],
-  submitTitle: ['提交命题', 'New question'],
-  submitHint: ['一次跑一场，其余排队', 'One runs at a time; the rest wait in the queue'],
+  navNew: ['新问题', 'New question'],
+  navAll: ['全部讨论', 'All discussions'],
+  more: ['更多', 'More'],
+  askTitle: ['让它们讨论什么？', 'What should they discuss?'],
+  questionPh: ['例如：三人团队做新产品，先做单体还是微服务？', 'e.g. Should a three-person team start with a monolith or microservices?'],
+  contextPh: ['背景、约束、数据', 'Background, constraints, data'],
+  addContext: ['加背景', 'Add background'],
+  modeAria: ['要什么结果', 'What you want'],
   modeDiscuss: ['讨论', 'Discuss'],
-  modeCode: ['代码', 'Code'],
+  modeCode: ['写代码', 'Write code'],
   repo: ['仓库', 'Repo'],
-  basedOn: ['基于', 'from'],
-  branch: ['分支', 'branch'],
-  questionPh: ['要讨论的命题', 'The question to discuss'],
-  contextPh: ['可选：背景、约束、数据', 'Optional: background, constraints, data'],
+  basedOn: ['基于分支', 'from branch'],
   roundsPre: ['最多', 'Up to'],
   roundsPost: ['轮', 'rounds'],
   unlimited: ['不限', 'No limit'],
   discLang: ['讨论语言', 'Discussion language'],
-  maxPre: ['每条 ≤', 'Per message ≤ '],
-  submit: ['提交', 'Submit'],
-  submitNote: ['轮数不限时，分歧解决或连续两轮没进展才会停（后者会叫你）。长度不限对开场、每轮发言和共同结论都生效。',
-    'With no round limit, it stops only when the disagreements are resolved or two rounds pass without progress (then it asks you). "No limit" on length covers the opening answers, every round and the joint conclusion.'],
-  history: ['历史讨论', 'History'],
+  maxPre: ['每条最多', 'Each message up to'],
+  submitNote: ['轮数不限时，谈拢了才停；连续两轮没进展会叫你。长度不限对开场、发言和结论都生效。',
+    'With no round limit, they stop once they agree; after two rounds without progress they call you. Choosing no length limit also lifts it for the opening answers and the conclusion.'],
+  loginIntro: ['几个 AI 一起讨论你给的问题。', 'Several AIs discuss the question you give them.'],
+  loginPass: ['口令', 'Password'],
+  loginNick: ['昵称（别人会看到）', 'Nickname (others see it)'],
+  loginEnter: ['进入', 'Enter'],
 };
-let historyLoaded = false;
-function applyStatic() {
-  document.documentElement.lang = tr('zh-CN', 'en');
-  document.querySelectorAll('[data-i18n]').forEach((x) => { x.textContent = tr(...STATIC[x.dataset.i18n]); });
-  document.querySelectorAll('[data-i18n-ph]').forEach((x) => { x.placeholder = tr(...STATIC[x.dataset.i18nPh]); });
-  document.querySelectorAll('[data-i18n-title]').forEach((x) => { x.title = tr(...STATIC[x.dataset.i18nTitle]); });
-  document.querySelectorAll('.langBtn').forEach((b) => { b.textContent = tr('EN', '中文'); b.title = tr('Switch to English', '切换到中文'); });
-  if (!historyLoaded) $('historyList').textContent = tr('加载中…', 'Loading…');
-  renderUnit();
-}
+const JOIN = {
+  zh: '加入 swarmit：调用 roundtable 的 join，再按它返回的说明一直循环 wait_for_update，中途不要停下来问我。',
+  en: "Join swarmit: call roundtable's join, then keep looping wait_for_update as it tells you. Don't stop to ask me.",
+};
+const NAMES = { zh: { A: '甲', B: '乙', C: '丙', D: '丁', E: '戊', F: '己' }, en: { A: 'A', B: 'B', C: 'C', D: 'D', E: 'E', F: 'F' } };
 
-let S = null, ver = 0, token = localStorage.getItem('rt_token') || '';
-const openRounds = new Set();
+// ---------- Small helpers ----------
+let S = null, ver = 0, token = store.get('rt_token') || '', skew = 0;
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const sc = (s) => `style="--sc:var(--${s})"`;
+const len = (s) => [...String(s || '')].length;
+const active = (r) => !!r && r.phase !== 'done';
 const mmss = (ms) => { const s = Math.max(0, Math.round(ms / 1000)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
-let skew = 0;
-const now = () => Date.now() + skew;
-const nm = (s) => S.names[s];
-const names = (seats) => seats.map(nm).join(tr('、', ', '));
+const day = (ts) => (ts ? new Date(ts).toLocaleDateString(loc(), { month: 'short', day: 'numeric', ...(new Date(ts).getFullYear() === new Date().getFullYear() ? {} : { year: 'numeric' }) }) : '');
+const nm = (r, s) => NAMES[roomLang(r)][s] || s;
+const list = (xs) => xs.join(tr('、', ', '));
+const names = (r, seats) => list(seats.map((s) => nm(r, s)));
+const colon = () => tr('：', ': ');
+function seat(r, s, withApp = false) {
+  const app = withApp && (r?.apps?.[s] || S?.seats[s]?.apps[0]);
+  return `<span class="seat" style="--sc:var(--${s})">${nm(r, s)}</span>${app ? ` <span class="app" translate="no">${esc(app)}</span>` : ''}`;
+}
+function toast(t) { const el = $('toast'); el.textContent = t; el.classList.add('show'); clearTimeout(el._t); el._t = setTimeout(() => el.classList.remove('show'), 2800); }
+async function copy(text, done) {
+  try { await navigator.clipboard.writeText(text); }
+  catch { // LAN pages are not a secure context, so there is no clipboard API
+    const t = document.createElement('textarea'); t.value = text; t.style.cssText = 'position:fixed;opacity:0'; document.body.append(t); t.select();
+    const ok = document.execCommand('copy'); t.remove();
+    if (!ok) return toast(tr('复制失败，请手动选中复制', 'Copy failed; select the text and copy it by hand'));
+  }
+  toast(done);
+}
 
-function toast(t) { const el = $('toast'); el.textContent = t; el.classList.add('show'); clearTimeout(el._t); el._t = setTimeout(() => el.classList.remove('show'), 2600); }
+// AI text → simple formatting: headings, lists, tables, code, bold, links. Everything is escaped first
+function inline(t) {
+  return String(t).split(/(`[^`\n]+`)/).map((p) => (/^`.+`$/.test(p) ? `<code>${esc(p.slice(1, -1))}</code>`
+    : esc(p).replace(/\*\*([^*\n]+)\*\*/g, '<b>$1</b>')
+      .replace(/\bhttps?:\/\/(?:(?!&quot;|&#39;|&lt;|&gt;)[^\s，。；、）)】」])+/g, (u) => `<a href="${u}" target="_blank" rel="noopener noreferrer">${u}</a>`))).join('');
+}
+function md(text) {
+  const out = []; let code = null, para = [], table = [];
+  const flush = () => {
+    if (para.length) { out.push(`<p>${para.map(inline).join('<br>')}</p>`); para = []; }
+    if (table.length) {
+      const rows = table.filter((l) => !/^[|\s:-]+$/.test(l)).map((l) => l.slice(1, -1).split('|').map((c) => inline(c.trim())));
+      out.push(`<div class="tb"><table>${rows.map((c, i) => `<tr>${c.map((x) => (i ? `<td>${x}</td>` : `<th>${x}</th>`)).join('')}</tr>`).join('')}</table></div>`); table = [];
+    }
+  };
+  for (const raw of String(text ?? '').replace(/\r/g, '').split('\n')) {
+    if (/^\s*```/.test(raw)) { if (code) { out.push(`<pre>${esc(code.join('\n'))}</pre>`); code = null; } else { flush(); code = []; } continue; }
+    if (code) { code.push(raw); continue; }
+    const l = raw.trim(); let m;
+    if (/^\|.*\|$/.test(l)) { if (para.length) flush(); table.push(l); continue; }
+    if (table.length) flush();
+    if (!l) { flush(); continue; }
+    if ((m = /^(#{1,6})\s+(.+)$/.exec(l)) || (m = /^()【([^】]{1,60})】$/.exec(l))) { flush(); out.push(`<h3>${inline(m[2])}</h3>`); continue; }
+    if (/^(-{3,}|\*{3,})$/.test(l)) { flush(); out.push('<hr>'); continue; }
+    if ((m = /^([-*•·])\s+(.+)$/.exec(l)) || (m = /^(\d{1,3}[.)])\s+(.+)$/.exec(l)) || (m = /^(\d{1,3}[、）]|[①-⑳])\s*(.+)$/.exec(l))) {
+      flush(); out.push(`<div class="it" style="--d:${Math.min(3, Math.floor((raw.length - raw.trimStart().length) / 2))}"><span>${/^[-*•·]$/.test(m[1]) ? '•' : esc(m[1])}</span><span>${inline(m[2])}</span></div>`); continue;
+    }
+    if ((m = /^>\s?(.*)$/.exec(l))) { flush(); out.push(`<blockquote>${inline(m[1])}</blockquote>`); continue; }
+    para.push(l);
+  }
+  if (code) out.push(`<pre>${esc(code.join('\n'))}</pre>`);
+  flush();
+  return `<div class="md">${out.join('')}</div>`;
+}
+
+// What changed between two drafts, clause by clause
+function compare(a, b) {
+  const cut = (t) => String(t).match(/(?:[^，。；：、！？,.;:!?\n]|[,.:](?=\d))*(?:[，。；：、！？;!?\n]|[,.:](?!\d))|(?:[^，。；：、！？,.;:!?\n]|[,.:](?=\d))+$/g) || [];
+  let x = cut(a), y = cut(b);
+  if (x.length * y.length > 4e6) { x = a.split(/(?<=\n)/); y = b.split(/(?<=\n)/); }
+  const n = x.length, m = y.length, w = m + 1, t = new Uint32Array((n + 1) * w);
+  for (let i = n - 1; i >= 0; i--) for (let j = m - 1; j >= 0; j--) t[i * w + j] = x[i] === y[j] ? t[(i + 1) * w + j + 1] + 1 : Math.max(t[(i + 1) * w + j], t[i * w + j + 1]);
+  const out = []; let i = 0, j = 0;
+  const put1 = (k, s) => { const last = out[out.length - 1]; if (last && last[0] === k) last[1] += s; else out.push([k, s]); };
+  while (i < n || j < m) {
+    if (i < n && j < m && x[i] === y[j]) { put1('', x[i]); i++; j++; }
+    else if (i < n && (j >= m || t[(i + 1) * w + j] >= t[i * w + j + 1])) put1('del', x[i++]);
+    else put1('ins', y[j++]);
+  }
+  return `<div class="cmp">${out.map(([k, s]) => (k ? `<${k}>${esc(s)}</${k}>` : esc(s))).join('')}</div>`;
+}
+
+// Redraw a region only when its HTML changed; keep typed text, focus, opened rows and inner scroll positions
+const opened = new Map();
+function put(el, html) {
+  if (el._html === html) return;
+  el._html = html;
+  const f = el.contains(document.activeElement) ? document.activeElement : null;
+  const key = !f ? null : f.dataset.keep ? `[data-keep="${f.dataset.keep}"]` : f.tagName === 'SUMMARY' ? `details[data-k="${f.parentElement.dataset.k}"]>summary`
+    : f.dataset.act ? `[data-act="${f.dataset.act}"]${f.dataset.id ? `[data-id="${f.dataset.id}"]` : ''}` : null;
+  const sel = f?.dataset.keep ? [f.selectionStart, f.selectionEnd] : null;
+  const vals = {}, pos = {};
+  el.querySelectorAll('[data-keep]').forEach((x) => { vals[x.dataset.keep] = x.value; });
+  el.querySelectorAll('[data-scroll]').forEach((x) => { pos[x.dataset.scroll] = x.scrollTop; });
+  el.innerHTML = html;
+  el.querySelectorAll('[data-keep]').forEach((x) => { if (vals[x.dataset.keep] !== undefined) x.value = vals[x.dataset.keep]; });
+  el.querySelectorAll('details[data-k]').forEach((d) => { d.open = !!opened.get(d.dataset.k); });
+  el.querySelectorAll('[data-scroll]').forEach((x) => { x.scrollTop = pos[x.dataset.scroll] || 0; });
+  const back = key && el.querySelector(key);
+  if (back) { back.focus({ preventScroll: true }); if (sel) try { back.setSelectionRange(...sel); } catch {} }
+}
+document.addEventListener('click', (e) => {
+  const d = e.target.closest('summary')?.parentElement;
+  if (d?.dataset.k) setTimeout(() => opened.set(d.dataset.k, d.open));
+  if ($('menu').open && !e.target.closest('#menu')) $('menu').open = false;
+});
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && $('menu').open) { $('menu').open = false; $('menu').querySelector('summary').focus(); }
+  if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && !e.isComposing) {
+    if (e.target.id === 'fQuestion' || e.target.id === 'fContext') $('fStart').click();
+    else if (e.target.dataset.enter) document.querySelector(`#bar [data-act="${e.target.dataset.enter}"]`)?.click();
+  }
+});
+
+// ---------- Server ----------
 const headers = () => ({ 'Content-Type': 'application/json', 'X-Token': token, 'X-Lang': uiLang });
-
 async function api(action, body = {}) {
-  const r = await fetch('/api/admin/' + action, { method: 'POST', headers: headers(), body: JSON.stringify(body) });
+  let r;
+  try { r = await fetch('/api/admin/' + action, { method: 'POST', headers: headers(), body: JSON.stringify(body) }); }
+  catch { toast(tr('连不上服务器，确认它还在运行', 'Cannot reach the server; check that it is still running')); return false; }
   const d = await r.json().catch(() => ({}));
   if (r.status === 401) { showLogin(); return false; }
   if (!r.ok) { toast(d.error || tr('操作失败', 'Action failed')); return false; }
   return true;
 }
-
-function showLogin() { $('login').hidden = false; $('lPass').focus(); }
+function showLogin() { if ($('login').hidden) { $('login').hidden = false; $('lPass').focus(); } }
 $('loginForm').onsubmit = async (e) => {
   e.preventDefault();
   const r = await fetch('/api/login', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Lang': uiLang }, body: JSON.stringify({ password: $('lPass').value, nick: $('lNick').value }) });
   const d = await r.json().catch(() => ({}));
   if (!r.ok) return toast(d.error || tr('登录失败', 'Login failed'));
-  token = d.token; localStorage.setItem('rt_token', token);
-  $('login').hidden = true; ver = 0; loadHistory();
+  token = d.token; store.set('rt_token', token);
+  $('login').hidden = true; ver = 0; history_ = null;
 };
-async function logout() {
-  await fetch('/api/logout', { method: 'POST', headers: headers(), body: '{}' }).catch(() => {});
-  localStorage.removeItem('rt_token'); token = ''; location.reload();
-}
-// Export: download with the login token in a request header, never in the link (copying the link must not hand out the account)
-async function exportRoom(id, question) {
-  const r = await fetch('/api/export.md?id=' + encodeURIComponent(id), { headers: headers() });
-  if (!r.ok) return toast(tr('导出失败', 'Export failed'));
+// Export with the login token in a header, never in the link (a copied link must not hand out the account)
+async function exportRoom(r) {
+  const res = await fetch('/api/export.md?id=' + encodeURIComponent(r.id), { headers: headers() });
+  if (!res.ok) return toast(tr('导出失败', 'Export failed'));
   const a = document.createElement('a');
-  a.href = URL.createObjectURL(new Blob([await r.text()], { type: 'text/markdown;charset=utf-8' }));
-  a.download = `swarmit-${String(question).slice(0, 20).replace(/[\\/:*?"<>|\s]+/g, '_')}.md`;
+  a.href = URL.createObjectURL(new Blob([await res.text()], { type: 'text/markdown;charset=utf-8' }));
+  a.download = `swarmit-${String(r.question).slice(0, 20).replace(/[\\/:*?"<>|\s]+/g, '_')}.md`;
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
 
-function who(s, r = S.room) {
-  const app = r?.apps?.[s] || S.seats[s]?.apps[0];
-  return `<span class="who" ${sc(s)}>${nm(s)}</span>${app ? ` <span class="app">${esc(app)}</span>` : ''}`;
-}
-
-// Keep the text being typed and the cursor when redrawing
-function keep(el, html) {
-  const vals = {}; let focus = null, sel = null;
-  el.querySelectorAll('[data-keep]').forEach((x) => { vals[x.dataset.keep] = x.value; if (x === document.activeElement) { focus = x.dataset.keep; sel = [x.selectionStart, x.selectionEnd]; } });
-  el.innerHTML = html;
-  el.querySelectorAll('[data-keep]').forEach((x) => {
-    if (vals[x.dataset.keep] !== undefined) x.value = vals[x.dataset.keep];
-    if (focus === x.dataset.keep) { x.focus(); try { x.setSelectionRange(...sel); } catch {} }
-  });
-}
-
-// ---------- Alerts: sound + title + system notification ----------
-let audio = null;
+// ---------- Alerts: sound, title, system notification ----------
+let audio = null, firstState = true, blink = false;
 const seenNeeds = new Set();
-let firstState = true;
-document.addEventListener('pointerdown', () => { audio ||= new (window.AudioContext || window.webkitAudioContext)(); audio.resume(); }, { once: false });
+const wakeAudio = () => { audio ||= new (window.AudioContext || window.webkitAudioContext)(); audio.resume(); };
+document.addEventListener('pointerdown', wakeAudio);
 function beep() {
   if (!audio) return;
-  const t = audio.currentTime;
   for (const [i, f] of [[0, 880], [0.18, 1175]]) {
-    const o = audio.createOscillator(), g = audio.createGain();
+    const o = audio.createOscillator(), g = audio.createGain(), t = audio.currentTime + i;
     o.frequency.value = f; o.connect(g); g.connect(audio.destination);
-    g.gain.setValueAtTime(0.0001, t + i); g.gain.exponentialRampToValueAtTime(0.25, t + i + 0.02); g.gain.exponentialRampToValueAtTime(0.0001, t + i + 0.16);
-    o.start(t + i); o.stop(t + i + 0.17);
+    g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.25, t + 0.02); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.16);
+    o.start(t); o.stop(t + 0.17);
   }
 }
 const canNotify = 'Notification' in window && window.isSecureContext;
-function renderNotifyBtn() {
-  const b = $('notifyBtn');
-  if (canNotify && Notification.permission === 'default') { b.hidden = false; b.textContent = tr('开启桌面提醒', 'Enable desktop alerts'); b.title = ''; }
-  else if (!canNotify && !audio) {
-    b.hidden = false; b.textContent = tr('开启声音提醒', 'Enable sound alerts');
-    b.title = tr('局域网地址不支持系统通知，只能用声音和标题提醒', "System notifications don't work on a LAN address, so alerts use sound and the page title only");
-  }
-  else b.hidden = true;
-}
-$('notifyBtn').onclick = async () => {
-  audio ||= new (window.AudioContext || window.webkitAudioContext)(); audio.resume(); beep();
-  if (canNotify) await Notification.requestPermission();
-  renderNotifyBtn();
-};
 function needText(n) {
-  const code = S.room?.mode === 'code';
+  const r = S.room, who = n.seat && nm(r, n.seat), code = r?.mode === 'code';
   switch (n.kind) {
-    case 'ask': return tr(`${nm(n.seat)} 问你：${n.text}`, `${nm(n.seat)} asks you: ${n.text}`);
+    case 'ask': return tr(`${who} 问你：${n.text}`, `${who} asks you: ${n.text}`);
     case 'stall': return tr('连续两轮没进展，等你决定', 'No progress for two rounds; your call');
-    case 'review': return code ? tr('实现方案出来了，请过目', 'The implementation plan is ready for your review')
-      : tr('共同结论出来了，请过目', 'The joint conclusion is ready for your review');
-    case 'code_review': return tr('代码写完并互审过了，请过目', 'The code is written and peer-reviewed; please review it');
-    case 'offline': return tr(`${nm(n.seat)} ${n.mins} 分钟没动静`, `${nm(n.seat)} has been silent for ${n.mins} min`);
-    case 'alone': return tr('只有不到 2 个 AI 连上', 'Fewer than 2 AIs are connected');
+    case 'review': return code ? tr('实现方案写好了，等你过目', 'The plan is ready for your review') : tr('结论写好了，等你过目', 'The conclusion is ready for your review');
+    case 'code_review': return tr('代码写完并互审过了，等你过目', 'The code is written and peer-reviewed; your turn to review');
+    case 'offline': return tr(`${who} 已经 ${n.mins} 分钟没动静`, `${who} has been silent for ${n.mins} min`);
+    case 'alone': return tr('连上的 AI 不到 2 个，还没法开始', 'Fewer than 2 AIs are connected, so it cannot start');
   }
 }
 function alertNew(needs) {
@@ -374,397 +469,475 @@ function alertNew(needs) {
   beep();
   if (canNotify && Notification.permission === 'granted') {
     const n = new Notification(tr('Swarmit 需要你', 'Swarmit needs you'), { body: fresh.map(needText).join('\n'), tag: 'swarmit' });
-    n.onclick = () => { window.focus(); n.close(); };
+    n.onclick = () => { window.focus(); location.hash = '#/'; n.close(); };
   }
 }
-let blink = false;
+let pageTitle = '';
 setInterval(() => {
   const n = S?.needs?.length || 0;
   blink = !blink;
-  document.title = n ? (document.hidden && blink ? tr('【需要你】Swarmit', '[Needs you] Swarmit') : tr(`(${n}) 需要你 · Swarmit`, `(${n}) Needs you · Swarmit`)) : 'Swarmit';
+  document.title = n ? (document.hidden && blink ? tr('【轮到你了】Swarmit', '[Your turn] Swarmit') : tr(`(${n}) 轮到你了 · Swarmit`, `(${n}) Your turn · Swarmit`)) : (pageTitle ? pageTitle + ' · Swarmit' : 'Swarmit');
+  if (S?.nextAt) document.querySelectorAll('.nextCd').forEach((x) => { x.textContent = mmss(S.nextAt - Date.now() - skew); });
 }, 1000);
 
-// ---------- Rendering ----------
-
-function renderHeader() {
-  const r = S.room;
-  const st = $('status');
-  const w = S.waitingOn;
-  st.className = 'pill' + (w[0] === 'user' ? ' user' : '');
-  st.textContent = !r ? tr('没有讨论', 'No discussion') : r.phase === 'done' ? S.phaseName
-    : `${S.phaseName} · ${w[0] === 'user' ? tr('等你', 'waiting for you') : w.length ? tr('等', 'waiting for ') + names(w) : tr('处理中', 'processing')}`;
-  $('seats').innerHTML = Object.entries(S.seats).map(([s, x]) => {
-    const d = x.waiting ? 'wait' : x.online ? 'on' : '';
-    const out = r && r.phase !== 'done' && !r.participants.includes(s) ? ` <span class="muted">${tr('(未参加本场)', '(not in this discussion)')}</span>` : '';
-    const conflict = x.apps.length > 1 ? ` <span class="no">${tr('席位冲突：', 'Seat conflict: ')}${esc(x.apps.join(' / '))}</span>` : '';
-    return `<span class="seat" title="${x.waiting ? tr('等待中', 'Waiting') : x.online ? tr('在线', 'Online') : tr('未连接', 'Not connected')}"><span class="dot ${d}"></span>${who(s)}${out}${conflict}</span>`;
-  }).join('') || `<span class="muted" style="font-size:13px">${tr('还没有 AI 连上', 'No AI connected yet')}</span>`;
-  const m = S.me;
-  const meHtml = `${esc(nickName(m.nick))}${m.local ? '' : ` · <a href="#" id="logoutLink">${tr('退出', 'Log out')}</a>`}`;
-  if ($('meBox').innerHTML !== meHtml) { // redraw only when changed, so the link isn't swapped out mid-click
-    $('meBox').innerHTML = meHtml;
-    if (!m.local) $('logoutLink').onclick = (e) => { e.preventDefault(); logout(); };
-  }
-  $('exportLink').hidden = !r;
-  $('exportLink').onclick = (e) => { e.preventDefault(); if (S.room) exportRoom(S.room.id, S.room.question); };
-  renderNotifyBtn();
+// ---------- Which page: #/ (running discussion, else the question form), #/new, #/all, #/r/<id> ----------
+function route() {
+  const h = location.hash.slice(2);
+  if (h === 'new') return { v: 'ask' };
+  if (h === 'all') return { v: 'all' };
+  const m = /^r\/([\w-]+)$/.exec(h);
+  if (m) return { v: 'room', id: m[1] };
+  return active(S?.room) ? { v: 'room', id: S.room.id } : { v: 'ask' };
 }
+const cache = {}; // finished discussions opened from the list
+function roomOf(id) {
+  if (S.room?.id === id) return S.room;
+  if (cache[id] === undefined) {
+    cache[id] = null;
+    fetch('/api/room?id=' + encodeURIComponent(id), { headers: headers() }).then(async (r) => { cache[id] = r.ok ? await r.json() : { missing: true }; render(); }).catch(() => { delete cache[id]; });
+  }
+  return cache[id]?.room || cache[id];
+}
+let history_ = null, histKey = '';
+async function loadHistory() {
+  const key = `${S?.room?.id}|${S?.room?.phase}|${uiLang}`;
+  if (history_ && key === histKey) return;
+  histKey = key;
+  const r = await fetch('/api/archive', { headers: headers() }).catch(() => null);
+  if (r?.ok) { history_ = await r.json(); render(); } else histKey = '';
+}
+addEventListener('hashchange', () => { scrollTo(0, 0); $('menu').open = false; if (S) render(); });
 
-function renderNeeds() {
-  const el = $('needs');
-  const ns = S.needs;
-  if (!ns.length) { el.hidden = true; el.innerHTML = ''; return; }
-  el.hidden = false;
-  const code = S.room?.mode === 'code';
-  keep(el, `<h2>${tr('需要你处理', 'Needs your attention')} <span class="hint">${tr('讨论在等你', 'The discussion is waiting for you')}</span></h2>` + ns.map((n) => {
-    switch (n.kind) {
-      case 'ask': return `<div class="need"><div class="q">${who(n.seat)} ${tr('问你：', 'asks you: ')}${esc(n.text)}</div>
-        <textarea data-keep="ans${n.id}" id="ans${n.id}" rows="2" placeholder="${tr('你的回答', 'Your answer')}"></textarea>
-        <div class="row"><button class="primary" data-act="answer" data-id="${n.id}">${tr('回答', 'Answer')}</button><button data-act="skip" data-id="${n.id}">${tr('让它们自己判断', 'Let them decide')}</button></div></div>`;
-      case 'stall': return `<div class="need"><div class="q">${tr('连续两轮没有实质进展。继续讨论，还是直接起草结论？', 'No real progress for two rounds. Keep discussing, or go straight to drafting the conclusion?')}</div>
-        <div class="muted" style="font-size:13px">${tr('分歧见下面最新一轮的总结卡。可以写一句指示（比如替它们拍板某个分歧）。', "The disagreements are on the latest round's summary card below. You can add an instruction (e.g. settle one of them yourself).")}</div>
-        <textarea data-keep="stall" id="stallText" rows="2" placeholder="${tr('可选：给 AI 的指示', 'Optional: instructions for the AIs')}"></textarea>
-        <div class="row"><button class="primary" data-act="stall-final">${tr('直接起草结论', 'Draft the conclusion now')}</button><button data-act="stall-go">${tr('继续讨论', 'Keep discussing')}</button></div></div>`;
-      case 'review': return `<div class="need"><div class="q">${code ? tr('实现方案和分工出来了，请过目。通过后 AI 开始写代码。', 'The implementation plan and task split are ready for your review. Once you approve, the AIs start coding.') : tr('共同结论出来了，请过目。', 'The joint conclusion is ready for your review.')}</div>
-        <div class="row"><button class="primary" data-act="goto-conclusion">${code ? tr('去看方案', 'View the plan') : tr('去看结论', 'View the conclusion')}</button></div></div>`;
-      case 'code_review': return `<div class="need"><div class="q">${tr('代码写完、AI 互审过了，请过目。', 'The code is written and the AIs have reviewed each other. Please review it.')}</div>
-        <div class="row"><button class="primary" data-act="goto-code">${tr('去看代码', 'View the code')}</button></div></div>`;
-      case 'offline': return `<div class="need"><div class="q">${who(n.seat)} ${tr(`已经 ${n.mins} 分钟没动静。`, `has been silent for ${n.mins} min.`)}</div>
-        <div class="muted" style="font-size:13px">${tr('去它的应用里说「继续」；或者把它移出本场，剩下的人接着讨论。', 'Say "continue" in its app, or remove it from this discussion so the others can carry on.')}</div>
-        <div class="row"><button class="danger" data-act="remove" data-seat="${n.seat}">${tr('移出本场', 'Remove from discussion')}</button></div></div>`;
-      case 'alone': { const k = S.room.participants.length;
-        return `<div class="need"><div class="q">${tr(`只有 ${k} 个 AI 连上，至少要 2 个才能开始。`, `Only ${k} AI${k === 1 ? ' is' : 's are'} connected; at least 2 are needed to start.`)}</div>
-        <div class="muted" style="font-size:13px">${tr('打开另一个应用，发「请加入 Swarmit 讨论…」那段话（见 README）。', 'Open another app and send it the "Join the Swarmit discussion…" prompt (see the README).')}</div></div>`; }
+// ---------- Progress line ----------
+function flow(r) {
+  const seats = r.participants, n = Math.max(1, seats.length), code = r.mode === 'code' && !r.code?.error, c = r.code, started = !!c?.started;
+  const done = r.phase === 'done', ok = done && !r.aborted, call = active(r) && S.room === r && S.waitingOn[0] === 'user';
+  // Closeness after a round = share of points still disputed in its summary
+  let f = 1; const spread = r.rounds.map((rd, i) => { const s = r.rounds[i - 1]?.summary; if (s) { const a = s.agreed.length, d = s.disputes.length; if (a + d) f = Math.max(0.55, d / (a + d)); } return i ? f : 1; });
+  let nodes = [], at;
+  if (started) {
+    const owners = [...new Set(c.tasks.map((t) => t.owner))];
+    const ready = owners.filter((s) => c.tasks.every((t) => t.owner !== s || t.status === 'submitted'));
+    nodes = [{ t: tr('讨论', 'Discuss'), y: 1 }, { t: tr('方案', 'Plan'), y: 0 }, { t: tr('写代码', 'Code'), y: 1, own: owners, got: ready }, { t: tr('互审', 'Review'), y: 0 }, { t: tr('你过目', 'You'), y: 0 }];
+    at = done ? (ok ? 5 : c.reviews.length ? 3 : 2) : { implement: 2, code_review: 3, code_user: 4 }[r.phase];
+  } else {
+    const rounds = r.rounds.map((rd, i) => ({ t: i ? tr(`第 ${i} 轮`, `Round ${i}`) : tr('开场', 'Opening'), y: spread[i], got: r.phase === 'speak' && i === r.round ? seats.filter((s) => rd.msgs[s]) : seats }));
+    const keepN = code ? 2 : 3;
+    if (rounds.length > keepN + 2) rounds.splice(1, rounds.length - 1 - keepN, { t: '…', y: spread[rounds.length - keepN], gap: true });
+    nodes = [...rounds, { t: code ? tr('方案', 'Plan') : tr('起草投票', 'Draft & vote'), y: 0 }, ...(code ? [{ t: tr('写代码', 'Code'), y: 0 }, { t: tr('互审', 'Review'), y: 0 }] : []), { t: tr('你过目', 'You'), y: 0 }];
+    const last = rounds.length - 1;
+    at = done ? (ok ? nodes.length : r.drafts.length ? last + 1 : last) : ['speak', 'summary'].includes(r.phase) ? last : r.phase === 'review' && !code ? nodes.length - 1 : last + 1;
+  }
+  const W = Math.max(280, $('page').clientWidth), narrow = W < 560, left = narrow ? 26 : 150, right = 26;
+  const H = (n - 1) * 20 + 20, mid = H / 2, X = (i) => left + (i * (W - left - right)) / (nodes.length - 1);
+  const Y = (nd, k) => mid + (k - (n - 1) / 2) * 20 * nd.y;
+  let svg = '';
+  if (call && at < nodes.length) { const nd = nodes[at]; if (nd.y) svg += `<rect x="${X(at) - 11}" y="${Y(nd, 0) - 10}" width="22" height="${Y(nd, n - 1) - Y(nd, 0) + 20}" rx="11" fill="var(--call)"/>`; }
+  for (let i = 0; i < nodes.length - 1; i++) {
+    const a = nodes[i], b = nodes[i + 1], x1 = X(i), x2 = X(i + 1), xm = (x1 + x2) / 2, past = i < at;
+    const lanes = !a.y && !b.y ? [null] : seats.length ? seats.filter((s) => (!a.own || a.own.includes(s)) && (!b.own || b.own.includes(s))) : [null];
+    for (const s of lanes) {
+      const k = s ? seats.indexOf(s) : (n - 1) / 2, y1 = Y(a, k), y2 = Y(b, k);
+      svg += `<path d="M${x1} ${y1}C${xm} ${y1} ${xm} ${y2} ${x2} ${y2}" fill="none" stroke="${past ? (s ? `var(--${s})` : 'var(--ink)') : 'var(--faint)'}" stroke-width="${past ? 2.5 : 1.25}"${past ? '' : ' stroke-dasharray="2 5" stroke-linecap="round"'}/>`;
     }
-  }).join(''));
-  el.querySelectorAll('[data-act]').forEach((b) => b.onclick = async () => {
-    const a = b.dataset.act;
-    if (a === 'answer') { const t = $('ans' + b.dataset.id).value.trim(); if (!t) return toast(tr('先写回答', 'Write an answer first')); await api('answer', { id: +b.dataset.id, text: t }); }
-    if (a === 'skip') await api('answer', { id: +b.dataset.id, text: '' });
-    if (a === 'stall-final') await api('stall', { go: 'final', text: $('stallText').value });
-    if (a === 'stall-go') await api('stall', { go: 'continue', text: $('stallText').value });
-    if (a === 'goto-conclusion') $('conclusion').scrollIntoView({ behavior: 'smooth', block: 'start' });
-    if (a === 'goto-code') $('codeBox').scrollIntoView({ behavior: 'smooth', block: 'start' });
-    if (a === 'remove' && confirm(tr(`把${nm(b.dataset.seat)}移出本场？`, `Remove ${nm(b.dataset.seat)} from this discussion?`))) await api('remove', { seat: b.dataset.seat });
-  });
-}
-
-// AI proposals to improve Swarmit: they don't pause the discussion, so they stay out of the red box
-function renderProposals() {
-  const el = $('proposals');
-  const ps = S.proposals || [];
-  if (!ps.length) { el.hidden = true; el.innerHTML = ''; el._html = ''; return; }
-  el.hidden = false;
-  const self = (S.adminInfo?.repos || []).find((x) => x.self);
-  const noRepo = tr('Swarmit 目录不是 git 仓库，先 git init 并提交一次', 'The Swarmit folder is not a git repo; run git init and make a first commit');
-  const html = `<h2>${tr('改进 Swarmit 的提议', 'Proposals to improve Swarmit')} <span class="hint">${tr('AI 觉得 Swarmit 的规则或工具卡住了讨论；不影响正在进行的讨论', "An AI found that Swarmit's rules or tools held the discussion back; the running discussion is not affected")}</span></h2>` + ps.map((p) => `<div class="need" style="border-color:var(--line)">
-      <div class="muted" style="font-size:12px">#${p.id} · ${who(p.seat, { apps: { [p.seat]: p.app } })} · ${new Date(p.ts).toLocaleString(loc())}${p.question ? tr(` · 讨论「${esc(p.question)}」时`, ` · while discussing "${esc(p.question)}"`) : ''}</div>
-      <div><b>${tr('卡住的地方：', 'What got in the way: ')}</b><span class="pre">${esc(p.problem)}</span></div>
-      <div><b>${tr('想怎么改：', 'Proposed change: ')}</b><span class="pre">${esc(p.change)}</span></div>
-      <div class="row"><button class="primary" data-pact="queue" data-id="${p.id}" ${self ? '' : `disabled title="${noRepo}"`}>${tr('排成代码讨论', 'Queue as a code discussion')}</button><button data-pact="dismiss" data-id="${p.id}">${tr('忽略', 'Dismiss')}</button>
-        ${self ? `<span class="muted" style="font-size:12px">${tr('在 Swarmit 自己的仓库上走一遍代码模式：方案和代码都要你过目，最后只留一个分支，合并、重启由你来', "Runs code mode on Swarmit's own repo: you review both the plan and the code, one branch is left at the end, and merging and restarting are up to you")}</span>` : `<span class="no" style="font-size:12px;font-weight:normal">${tr('Swarmit 目录不是 git 仓库，没法排', "The Swarmit folder is not a git repo, so this can't be queued")}</span>`}</div></div>`).join('');
-  if (el._html === html) return;
-  el._html = html;
-  el.innerHTML = html;
-  el.querySelectorAll('[data-pact]').forEach((b) => b.onclick = async () => {
-    const go = b.dataset.pact;
-    if (go === 'dismiss' && !confirm(tr('忽略这条提议？', 'Dismiss this proposal?'))) return;
-    if (await api('proposal', { id: +b.dataset.id, go })) toast(go === 'queue' ? tr('已排进队列', 'Added to the queue') : tr('已忽略', 'Dismissed'));
-  });
-}
-
-function latestSummary(r) { return [...r.rounds].reverse().find((x) => x.summary)?.summary || null; }
-
-function renderTopic(r) {
-  const el = $('topic');
-  el.hidden = false;
-  const s = latestSummary(r);
-  const rl = roomLang(r), n = r.config.msgChars;
-  const rounds = r.config.maxRounds ? tr(`最多 ${r.config.maxRounds} 轮`, `up to ${r.config.maxRounds} rounds`) : tr('轮数不限', 'no round limit');
-  const len = n ? tr(`每条 ≤${n} ${unitOf(rl)}`, `≤${n} ${unitOf(rl)} per message`) : tr(rl === 'en' ? '词数不限' : '字数不限', 'no length limit');
-  const lang = rl === 'en' ? tr('英文讨论', 'in English') : tr('中文讨论', 'in Chinese');
-  el.innerHTML = `<div class="row"><span class="muted" style="font-size:13px">${tr(`命题 · ${esc(nickName(r.owner?.nick) || '')} 提的`, `Question · asked by ${esc(nickName(r.owner?.nick) || '')}`)} · ${rounds} · ${len} · ${lang}${r.code ? tr(` · 代码模式：<code>${esc(r.code.repo)}</code> 基于 <code>${esc(r.code.base)}</code>`, ` · code mode: <code>${esc(r.code.repo)}</code> from <code>${esc(r.code.base)}</code>`) : ''}</span></div>
-    ${r.code?.error ? `<div class="no" style="margin-top:6px">${tr(`仓库出错：${esc(r.code.error)}（本场只能讨论）`, `Repo error: ${esc(r.code.error)} (this one can only be a discussion)`)}</div>` : ''}
-    <div class="q pre">${esc(r.question)}</div>
-    ${r.context ? `<div class="pre muted" style="margin-top:4px">${esc(r.context)}</div>` : ''}
-    ${s && r.phase !== 'done' && !r.code?.started ? `<div class="nowline"><b>${tr('现在在讨论', 'Now discussing')}</b>${esc(s.now)}</div>` : ''}
-    ${r.aborted ? `<div class="no" style="margin-top:8px">${tr(`本场被${esc(r.aborted)}取消。`, `Cancelled by ${esc(r.aborted)}.`)}</div>` : ''}`;
-}
-
-function renderConclusion(r) {
-  const el = $('conclusion');
-  const d = r.drafts[r.drafts.length - 1];
-  if (!['draft', 'vote', 'review', 'done', 'implement', 'code_review', 'code_user'].includes(r.phase) || (!d && r.phase !== 'draft')) { el.hidden = true; el.innerHTML = ''; return; }
-  el.hidden = false;
-  const isCode = r.mode === 'code';
-  const noun = isCode ? tr('实现方案', 'Implementation plan') : tr('共同结论', 'Joint conclusion');
-  if (!d) { el.innerHTML = `<h2>${noun}</h2><div class="muted">${who(r.drafter)} ${tr('正在起草…', 'is drafting…')}</div>`; return; }
-  const started = !!r.code?.started;
-  const drafting = r.phase === 'draft';
-  const voters = r.participants.filter((s) => s !== d.seat);
-  const dissent = Object.entries(d.votes).filter(([, v]) => !v.agree);
-  const title = started ? tr('实现方案 ✓', 'Implementation plan ✓') : r.phase === 'done' ? (r.aborted ? `${noun}${tr('（未定稿）', ' (not finalized)')}` : tr('最终结论 ✓', 'Final conclusion ✓')) : noun;
-  const tasks = d.tasks?.length ? `<div class="tasks">${d.tasks.map((t, i) => `<span class="muted">#${i + 1}</span><span>${who(t.owner)}</span><span>${esc(t.title)}</span><span></span>${t.detail ? `<span></span><span></span><span class="sub">${esc(t.detail)}</span>` : ''}`).join('')}</div>` : '';
-  const body = `<div class="draft pre">${esc(d.text)}</div>${tasks && !started ? `<b style="font-size:13px">${tr('分工', 'Tasks')}</b>${tasks}` : ''}`;
-  const status = drafting ? tr(` · ${nm(r.drafter)} 正在改新一稿`, ` · ${nm(r.drafter)} is writing a new draft`) : r.phase === 'vote' ? tr(' · 投票中', ' · voting') : '';
-  keep(el, `<h2>${title} <span class="hint">${tr(`第 ${d.version} 稿 · ${nm(d.seat)} 起草`, `Draft ${d.version} · by ${nm(d.seat)}`)}${status}</span></h2>
-    ${d.feedback ? `<div class="aside">${tr('这一稿回应的是：', 'This draft responds to: ')}${esc(d.feedback)}</div>` : ''}
-    ${started ? `<details><summary class="muted" style="cursor:pointer;font-size:13px">${tr('方案原文（用户已通过，分工见上面的代码卡）', 'Original plan (approved; tasks are on the code card above)')}</summary>${body}</details>` : body}
-    ${started ? '' : `<div class="votes">${voters.map((s) => {
-      const v = d.votes[s];
-      return `<span>${who(s)}</span><span class="${v ? (v.agree ? 'yes' : 'no') : 'muted'}">${v ? (v.agree ? tr('同意', 'Agree') : tr('反对', 'Disagree')) : tr('未投票', 'Not voted')}</span><span>${v?.reason ? esc(v.reason) : ''}</span>`;
-    }).join('') || `<span class="muted">${tr('没有其他人投票', 'No one else votes')}</span>`}</div>`}
-    ${r.phase === 'done' && !started ? `<div style="margin-top:10px"><b>${tr('保留意见：', 'Dissent: ')}</b>${dissent.length ? dissent.map(([s, v]) => `<div>${who(s)}${tr('：', ': ')}${esc(v.reason)}</div>`).join('') : tr('无', 'none')}</div>` : ''}
-    ${r.phase === 'review' ? `<div style="margin-top:12px;display:grid;gap:6px">
-      <div class="row"><button class="primary" id="approveBtn">${isCode && !r.code?.error ? tr('通过，开始写代码', 'Approve and start coding') : tr('通过，结束本场', 'Approve and finish')}</button></div>
-      <textarea data-keep="revise" id="reviseText" rows="2" placeholder="${tr('或者写修改意见，让起草人改一稿（留空＝按反对票理由改）', "Or write revision notes for the drafter (leave empty to revise per the dissenting votes' reasons)")}"></textarea>
-      <div class="row"><button id="reviseBtn">${tr('让起草人改', 'Ask for a new draft')}</button></div></div>` : ''}`);
-  if (r.phase === 'review') {
-    $('approveBtn').onclick = () => api('approve');
-    $('reviseBtn').onclick = () => api('revise', { text: $('reviseText').value });
   }
+  nodes.forEach((nd, i) => {
+    if (nd.gap) return;
+    const now = i === at, past = i < at;
+    if (nd.y && seats.length) for (const s of nd.own || seats) {
+      const full = past || (now && (nd.got || []).includes(s));
+      svg += `<circle cx="${X(i)}" cy="${Y(nd, seats.indexOf(s))}" r="5" fill="${full ? `var(--${s})` : 'var(--paper)'}" stroke="${past || now ? `var(--${s})` : 'var(--faint)'}" stroke-width="2"${now && !full && !call && !done ? ' class="busy"' : ''}/>`;
+    }
+    else svg += `<circle cx="${X(i)}" cy="${mid}" r="${now && call ? 8 : 6}" fill="${now && call ? 'var(--call)' : past ? 'var(--ink)' : 'var(--paper)'}" stroke="${past || now ? (now && call ? 'var(--on-call)' : 'var(--ink)') : 'var(--faint)'}" stroke-width="2"${now && !call && !done ? ' class="busy"' : ''}/>`;
+  });
+  const cur = nodes[Math.min(at, nodes.length - 1)].t;
+  const say = ok ? tr('进度：全部完成', 'Progress: finished') : tr(`进度：现在是${cur}。线靠得越近，分歧越少`, `Progress: now at ${cur}. The closer the lines, the fewer the disagreements`);
+  return `<div class="flow" style="height:${H + 26}px" title="${esc(tr('一条线是一个 AI；线靠得越近，分歧越少', 'One line per AI; the closer the lines, the fewer the disagreements'))}">
+    <svg height="${H}" viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMinYMin" role="img" aria-label="${esc(say)}">${svg}</svg>
+    ${seats.map((s, k) => `<span class="name" style="top:${Y(nodes[0], k)}px;max-width:${left - 14}px">${seat(r, s, !narrow)}</span>`).join('')}
+    ${nodes.map((nd, i) => `<span class="lab${i === at ? ' now' : ''}" style="left:${X(i)}px;top:${H + 4}px">${nd.t}</span>`).join('')}</div>`;
 }
 
-// ---------- Code mode: task progress, peer review, diff, user review of the code ----------
+// One sentence: what is happening and who it is waiting for
+function statusLine(r) {
+  if (S.room !== r || !active(r)) return '';
+  const w = S.waitingOn, rd = r.rounds[r.round], user = w[0] === 'user';
+  let t = '';
+  if (w[0] === 'host') t = tr('两轮没有进展，主持会话在决定继续讨论还是直接写结论', 'Two rounds without progress; the host session is deciding whether to go on or write the conclusion');
+  else if (user) t = ['speak', 'summary'].includes(r.phase) ? tr('暂停中，等你', 'Paused, waiting for you') : '';
+  else if (r.phase === 'speak') {
+    // People from the last discussion who haven't come back yet are expected to join during the opening
+    const got = r.participants.filter((s) => rd.msgs[s]), todo = w.filter((s) => r.participants.includes(s)), away = w.filter((s) => !r.participants.includes(s));
+    const wait = [todo.length && names(r, todo), away.length && tr(`${names(r, away)} 加入`, `${names(r, away)} to join`)].filter(Boolean).join(tr('，以及 ', ', and '));
+    t = !r.participants.length ? tr('还没有 AI 加入', 'No AI has joined yet') : got.length ? tr(`${names(r, got)} 交了，还在等 ${wait}`, `${names(r, got)} posted; waiting for ${wait}`)
+      : r.round ? tr(`${names(r, w)} 正在写这一轮的发言`, `${names(r, w)} writing this round`) : tr('各自作答，互相看不到，交齐了一起公开', 'Answering on their own; nobody sees the others until all are in');
+  }
+  else if (r.phase === 'summary') t = tr(`发言齐了，${nm(r, rd.summarizer)} 在写总结`, `All messages are in; ${nm(r, rd.summarizer)} is writing the summary`);
+  else if (r.phase === 'draft') t = r.drafts.length ? tr(`${nm(r, r.drafter)} 在改第 ${r.drafts.length + 1} 稿`, `${nm(r, r.drafter)} is writing draft ${r.drafts.length + 1}`) : tr(`${nm(r, r.drafter)} 在起草`, `${nm(r, r.drafter)} is drafting`);
+  else if (r.phase === 'vote') t = tr(`还在等 ${names(r, w)} 投票`, `Waiting for ${names(r, w)} to vote`);
+  else if (r.phase === 'implement') t = tr(`${names(r, w)} 在写代码${r.code.cycles ? `（第 ${r.code.cycles} 次返工）` : ''}`, `${names(r, w)} writing code${r.code.cycles ? ` (rework ${r.code.cycles})` : ''}`);
+  else if (r.phase === 'code_review') t = tr(`还在等 ${names(r, w)} 互审`, `Waiting for ${names(r, w)} to review`);
+  const force = !user && w[0] !== 'host' && ['speak', 'vote', 'code_review'].includes(r.phase) && !(r.phase === 'speak' && !Object.keys(rd.msgs).length);
+  const extra = (S.hostNeeds || []).filter((x) => x.kind === 'offline').map((x) => `<p class="m">${tr(`${nm(r, x.seat)} ${x.mins} 分钟没动静，主持会话在处理`, `${nm(r, x.seat)} has been silent for ${x.mins} min; the host session is handling it`)}</p>`);
+  for (const [s, x] of Object.entries(S.seats)) {
+    if (x.online && !r.participants.includes(s)) extra.push(`<p class="m">${tr(`${nm(r, s)} 在线，但没参加这一场`, `${nm(r, s)} is online but not in this discussion`)}</p>`);
+  }
+  return (t ? `<div class="row"><span>${t}</span>${force ? `<button data-act="force">${tr('不等了', 'Move on')}</button>` : ''}</div>` : '') + extra.join('');
+}
+
+// ---------- One discussion ----------
+const row = (k, title, side, sub, body) => `<details data-k="${esc(k)}"><summary><span class="t">${title}</span><span class="m">${side || ''}</span>${sub ? `<span class="m s">${sub}</span>` : ''}</summary><div class="in">${body}</div></details>`;
+const points = (xs) => `<ul class="points">${xs.map((x) => `<li>${inline(x)}</li>`).join('')}</ul>`;
+function summaryHtml(r, sm, lead) {
+  return `${lead ? `<p class="lead"><span class="m">${tr('正在谈', 'Now discussing')}</span><br>${inline(sm.now)}</p>` : `<p>${inline(sm.now)}</p>`}
+    ${sm.disputes.length ? `<h3>${tr('还没谈拢', 'Still disputed')}</h3>${points(sm.disputes)}` : ''}
+    ${sm.agreed.length ? `<h3>${tr('已经同意', 'Agreed')}</h3>${points(sm.agreed)}` : ''}
+    ${sm.focus ? `<h3>${tr('下一轮先解决', 'Settle next')}</h3><p>${inline(sm.focus)}</p>` : ''}`;
+}
+const noteHtml = (n) => `<p><b>${esc(nickName(n.nick))}</b> ${tr('插话', 'chimed in')}${colon()}${esc(n.text)}</p>`;
+function roundRow(r, rd) {
+  const sm = rd.summary, msgs = Object.entries(rd.msgs), id = `${r.id}/r${rd.n}`;
+  const cur = S.room === r && r.phase === 'speak' && rd.n === r.round;
+  const side = cur ? tr(`${msgs.length}/${r.participants.length} 已交`, `${msgs.length}/${r.participants.length} in`) : sm ? tr(`同意 ${sm.agreed.length}，分歧 ${sm.disputes.length}`, `${sm.agreed.length} agreed, ${sm.disputes.length} disputed`) : '';
+  let body = sm ? summaryHtml(r, sm) : '';
+  if (sm && rd.n && !sm.progress) body += `<p class="m">${tr('写总结的人认为这一轮没有实质进展', 'The summarizer saw no real progress in this round')}</p>`;
+  if (rd.n && msgs.some(([, m]) => m.ready !== undefined)) {
+    const no = msgs.filter(([, m]) => !m.ready).map(([s]) => s);
+    body += `<p class="m">${no.length ? tr(`${names(r, no)} 还想继续讨论`, `${names(r, no)} want to keep discussing`) : tr('大家都认为可以定稿', 'Everyone is ready to finalize')}</p>`;
+  }
+  body += r.asks.filter((a) => a.round === rd.n).map((a) => `<p>${seat(r, a.seat)} ${tr('问：', 'asked: ')}${esc(a.text)}<br><b>${esc(nickName(a.by) || tr('你', 'You'))}</b> ${tr('答：', 'answered: ')}${a.answer ? esc(a.answer) : tr('还没回答', 'not answered yet')}</p>`).join('');
+  body += r.notes.filter((x) => x.round === rd.n).map(noteHtml).join('');
+  if (msgs.length) body += `<div class="rows">${msgs.map(([s, m]) => row(`${id}/${s}`, `${seat(r, s, true)}`, new Date(m.ts).toLocaleTimeString(loc(), { hour: '2-digit', minute: '2-digit' }), esc([...m.text.replace(/\s+/g, ' ')].slice(0, 90).join('')), md(m.text))).join('')}</div>`;
+  return row(id, rd.n ? tr(`第 ${rd.n} 轮`, `Round ${rd.n}`) : tr('开场各自作答', 'Opening answers'), side, sm ? esc(sm.now) : '', body || `<p class="m">${tr('还没有人交', 'Nothing yet')}</p>`);
+}
+
+// What the host session passed on (with the user's own words, so you can check them) or decided itself
+const RELAY = { answer: ['回答提问', 'Answered'], approve: ['通过', 'Approved'], revise: ['要求修改', 'Asked for changes'], note: ['插话', 'Chimed in'], cancel: ['取消', 'Cancelled'], continue: ['继续讨论', 'Kept discussing'], finalize: ['直接写结论', 'Went to the conclusion'], move_on: ['不等了', 'Moved on'], remove: ['移出', 'Removed'] };
+function relayRow(r) {
+  const xs = r.relays || [];
+  if (!xs.length) return '';
+  const time = (ts) => new Date(ts).toLocaleTimeString(loc(), { hour: '2-digit', minute: '2-digit' });
+  return row(`${r.id}/relays`, tr('主持转达和决定的事', 'What the host session passed on or decided'), String(xs.length), '', `<ul class="points">${xs.map((x) => `<li>${tr(...(RELAY[x.action] || [x.action, x.action]))}${x.seat ? ` ${seat(r, x.seat)}` : ''}${colon()}${x.said ? tr(`你的原话「${esc(x.said)}」`, `your words "${esc(x.said)}"`) + (x.text ? tr(`，转达成「${esc(x.text)}」`, `, passed on as "${esc(x.text)}"`) : '') : tr('主持自己定的', 'decided by the host session')} <span class="m">${time(x.ts)}</span></li>`).join('')}</ul>`);
+}
+
+const pick = {}, cmpOn = {}; // per discussion: draft being read, comparison on/off
+function draftText(r, d, i) { return cmpOn[r.id] && i > 0 ? compare(r.drafts[i - 1].text, d.text) : md(d.text.replace(/^\s*(?:#{1,6}\s*|【|\*\*)?(?:共同结论|最终结论|结论|实现方案|(?:Joint )?Conclusion|Plan)(?:】|\*\*)?\s*[：:]?\s*\n+/i, '')); }
+function tasksPlain(r, d) {
+  return d.tasks?.length ? `<h3>${tr('分工', 'Who does what')}</h3><div class="rows">${d.tasks.map((t, i) => (t.detail ? row(`${r.id}/d${d.version}t${i}`, `${esc(t.title)}`, seat(r, t.owner), '', md(t.detail)) : `<div class="item" style="cursor:auto"><span>${esc(t.title)}</span>${seat(r, t.owner)}</div>`)).join('')}</div>` : '';
+}
+function draftHtml(r) {
+  if (!r.drafts.length) return '';
+  const last = r.drafts.length - 1, i = Math.min(pick[r.id] ?? last, last), d = r.drafts[i];
+  const done = r.phase === 'done', final = done && !r.aborted && i === last, code = r.mode === 'code';
+  const noun = code ? tr('实现方案', 'Plan') : tr('结论', 'Conclusion');
+  const voters = [...new Set([...(i === last ? r.participants.filter((s) => s !== d.seat) : []), ...Object.keys(d.votes)])];
+  const against = Object.entries(d.votes).filter(([, v]) => !v.agree);
+  const pickBox = last > 0 ? `<select data-pick="${r.id}" aria-label="${tr('看哪一稿', 'Which draft')}">${r.drafts.map((x, k) => `<option value="${k}"${k === i ? ' selected' : ''}>${tr(`第 ${x.version} 稿`, `Draft ${x.version}`)}${k === last ? tr('（最新）', ' (latest)') : ''}</option>`).join('')}</select>` : '';
+  const votes = final ? `<div class="votes"><h3>${tr('保留意见', 'Dissent')}</h3>${against.length ? `<ul class="plain">${against.map(([s, v]) => `<li style="display:block">${seat(r, s, true)}${colon()}${esc(v.reason)}</li>`).join('')}</ul>` : `<p class="m">${tr('没有，全员同意', 'None; everyone agreed')}</p>`}</div>`
+    : voters.length ? `<ul class="plain votes">${voters.map((s) => { const v = d.votes[s]; return `<li><span>${seat(r, s)}</span><span class="${v ? (v.agree ? 'ok' : 'bad') : 'm'}">${v ? (v.agree ? tr('同意', 'agrees') : tr('反对', 'objects')) : tr('还没投', 'no vote yet')}</span><span>${esc(v?.reason || '')}</span></li>`; }).join('')}</ul>` : '';
+  return `<section class="block">
+    <div class="row"><h2>${noun}</h2>${done && r.aborted ? `<span class="m">${tr('没定稿', 'not final')}</span>` : ''}<span class="m">${tr(`${nm(r, d.seat)} 起草`, `by ${nm(r, d.seat)}`)}</span><span class="grow"></span>${pickBox}${i > 0 ? `<button data-act="cmp" data-id="${r.id}" aria-pressed="${!!cmpOn[r.id]}">${tr('和上一稿比', 'Compare with previous')}</button>` : ''}</div>
+    ${d.feedback ? `<details class="why" data-k="${r.id}/why${d.version}"><summary>${tr('这一稿为什么改', 'Why this draft changed')}</summary><div class="in">${md(d.feedback)}</div></details>` : ''}
+    <div style="margin-top:8px">${draftText(r, d, i)}</div>
+    ${tasksPlain(r, d)}
+    ${done && !r.aborted ? `<div class="row" style="margin-top:20px"><button data-act="copy-draft" data-id="${r.id}">${tr('复制结论', 'Copy conclusion')}</button><button data-act="export" data-id="${r.id}">${tr('导出全文', 'Export everything')}</button></div>` : ''}
+    ${votes}</section>`;
+}
+
+// ---------- Code mode ----------
 let diff = { room: null, text: null, loading: false };
 async function loadDiff() {
-  diff.loading = true; renderCode(S.room);
-  const r = await fetch('/api/diff', { headers: headers() });
-  diff = { room: S.room.id, text: r.ok ? await r.text() : null, loading: false };
-  if (!r.ok) toast(tr('读不到 diff', 'Could not load the diff'));
-  renderCode(S.room);
+  const id = S.room.id;
+  diff = { room: id, text: diff.room === id ? diff.text : null, loading: true }; render();
+  const r = await fetch('/api/diff', { headers: headers() }).catch(() => null);
+  diff = { room: id, text: r?.ok ? await r.text() : null, loading: false };
+  if (!r?.ok) toast(tr('读不到改动', 'Could not load the changes'));
+  render();
 }
 function diffHtml(t) {
-  if (!t) return `<span class="muted">${tr('（没有改动）', '(no changes)')}</span>`;
+  if (!t) return `<span class="hunk">${tr('没有改动', 'No changes')}</span>`;
   return t.split('\n').map((l) => {
-    const c = /^(\+\+\+|---|diff |index )/.test(l) ? 'hunk' : l[0] === '+' ? 'add' : l[0] === '-' ? 'del' : l.startsWith('@@') ? 'hunk' : '';
+    const c = /^(\+\+\+|---|diff |index |@@)/.test(l) ? 'hunk' : l[0] === '+' ? 'add' : l[0] === '-' ? 'del' : '';
     return c ? `<span class="${c}">${esc(l)}</span>` : esc(l);
   }).join('\n');
 }
-let chatOpen = false;
-function renderCode(r) {
-  const el = $('codeBox');
-  const c = r?.code;
-  if (!c || !c.started) { el.hidden = true; el.innerHTML = ''; el._html = ''; return; }
-  if (diff.room !== r.id) diff = { room: r.id, text: null, loading: false };
-  el.hidden = false;
-  const done = r.phase === 'done';
-  const stage = done ? (r.aborted ? tr('已取消', 'Cancelled') : tr('已通过', 'Approved'))
-    : r.phase === 'implement' ? (c.cycles ? tr(`返工第 ${c.cycles} 轮`, `Rework round ${c.cycles}`) : tr('写代码中', 'Coding'))
-    : r.phase === 'code_review' ? tr('AI 互审中', 'AI peer review') : tr('等你过目', 'Waiting for your review');
-  const rows = c.tasks.map((t) => {
-    const rep = t.reports[t.reports.length - 1];
-    const st = t.status === 'todo' && t.feedback ? `<span class="no">${tr('要返工', 'Needs rework')}</span>` : t.status === 'submitted' ? `<span class="yes">${tr('已提交', 'Submitted')}</span>` : `<span class="muted">${tr('待完成', 'To do')}</span>`;
-    const sub = [
-      rep ? `<div>${tr('报告', 'Report')}${rep.commit ? ` <code>${esc(rep.commit.slice(0, 8))}</code>` : ''}${tr('：', ': ')}${esc(rep.summary)}</div><div>${tr('测试：', 'Tests: ')}${esc(rep.tests || tr('（没写）', '(not given)'))}</div>` : '',
-      t.status === 'todo' && t.feedback ? `<div class="no" style="font-weight:normal">${tr('要改：', 'To fix: ')}${esc(t.feedback)}</div>` : '',
-    ].join('');
-    return `<span class="muted">#${t.id}</span><span>${who(t.owner)}</span><span>${esc(t.title)}</span><span>${st}</span>${sub ? `<span></span><span></span><span class="sub">${sub}</span>` : ''}`;
+const mergeCmd = (c) => `git -C "${c.repoPath}" merge ${c.branch}`;
+function codeHtml(r) {
+  const c = r.code, done = r.phase === 'done', ok = done && !r.aborted, live = S.room === r;
+  const tasks = c.tasks.map((t) => {
+    const rep = t.reports[t.reports.length - 1], redo = t.status === 'todo' && t.feedback;
+    const st = redo ? `<span class="bad">${tr('要返工', 'needs rework')}</span>` : t.status === 'submitted' ? `<span class="ok">${tr('已交', 'handed in')}</span>` : tr('在写', 'in progress');
+    const body = `${redo ? `<h3>${tr('要改什么', 'What to fix')}</h3>${md(t.feedback)}` : ''}${rep ? `<h3>${tr('做了什么', 'What was done')}${rep.commit ? ` <code>${esc(rep.commit.slice(0, 8))}</code>` : ''}</h3>${md(rep.summary)}<h3>${tr('测试', 'Tests')}</h3>${md(rep.tests || tr('没写', 'not given'))}` : ''}${t.detail ? `<h3>${tr('任务说明', 'Task details')}</h3>${md(t.detail)}` : ''}`;
+    return row(`${r.id}/t${t.id}`, `#${t.id} ${esc(t.title)}`, `${seat(r, t.owner)} ${st}`, '', body || `<p class="m">${tr('还没有报告', 'No report yet')}</p>`);
   }).join('');
   const rv = c.reviews[c.reviews.length - 1];
-  const review = rv && (r.phase !== 'implement' || done) ? `<div style="margin-top:8px"><b style="font-size:13px">${tr(`第 ${c.reviews.length} 次互审`, `Peer review #${c.reviews.length}`)}</b> <span class="muted" style="font-size:12px">${esc(rv.stat)}</span>
-    <div class="votes">${r.participants.map((s) => { const v = rv.votes[s]; return `<span>${who(s)}</span><span class="${v ? (v.agree ? 'yes' : 'no') : 'muted'}">${v ? (v.agree ? tr('通过', 'Pass') : tr('要改', 'Changes needed')) : tr('未投', 'Not voted')}</span><span>${v ? esc((v.taskIds.length ? v.taskIds.map((x) => '#' + x).join(' ') + ' ' : '') + (v.reason || '')) : ''}</span>`; }).join('')}</div></div>` : '';
-  const chat = c.chat.length ? `<details id="codeChat" style="margin-top:8px" ${chatOpen ? 'open' : ''}><summary class="muted" style="cursor:pointer;font-size:13px">${tr(`写代码时的沟通（${c.chat.length} 条）`, `Chat while coding (${c.chat.length})`)}</summary>${c.chat.slice(-30).map((m) => `<div class="msg" ${sc(m.seat)}><div class="meta">${who(m.seat)} · ${new Date(m.ts).toLocaleTimeString(loc())}</div><div class="pre">${esc(m.text)}</div></div>`).join('')}</details>` : '';
-  const merge = done && !r.aborted ? `<div class="aside">${tr(`待合并分支 <code>${esc(c.branch)}</code>（基于 ${esc(c.base)}）。合并：`, `Branch to merge: <code>${esc(c.branch)}</code> (from ${esc(c.base)}). To merge: `)}<code>git -C "${esc(c.repoPath)}" merge ${esc(c.branch)}</code></div>`
-    : done ? `<div class="aside">${tr(`本场已取消：worktree 已删，分支 <code>${esc(c.branch)}</code> 等留着没删。`, `Cancelled: the worktrees were removed; branch <code>${esc(c.branch)}</code> and the others were kept.`)}</div>` : '';
-  const userBox = r.phase === 'code_user' ? `<div style="margin-top:12px;display:grid;gap:6px">
-      <div class="row"><button class="primary" id="codeApproveBtn">${tr('通过，留下待合并分支', 'Approve and keep the branch to merge')}</button></div>
-      <textarea data-keep="codeRevise" id="codeReviseText" rows="2" placeholder="${tr('或者写修改意见，所有任务退回负责人返工（留空＝按互审意见改）', 'Or write change requests; every task goes back to its owner (leave empty to use the peer-review feedback)')}"></textarea>
-      <div class="row"><button id="codeReviseBtn">${tr('让 AI 返工', 'Send back for rework')}</button></div></div>` : '';
-  const html = `<h2>${tr('代码', 'Code')} <span class="hint">${stage} · ${tr('集成分支', 'integration branch')} <code>${esc(c.branch)}</code> · ${tr('仓库', 'repo')} ${esc(c.repo)}</span></h2>
-    ${merge}
-    <div class="tasks">${rows}</div>
+  const review = rv && (r.phase !== 'implement' || done) ? `<h3>${tr('互审', 'Peer review')}</h3><div class="rows">${[...new Set([...r.participants, ...Object.keys(rv.votes)])].map((s) => {
+    const v = rv.votes[s], st = v ? (v.agree ? `<span class="ok">${tr('通过', 'passes')}</span>` : `<span class="bad">${tr('要改', 'wants changes')} ${v.taskIds.map((x) => '#' + x).join(' ')}</span>`) : tr('还没看', 'not reviewed yet');
+    return v?.reason ? row(`${r.id}/v${c.reviews.length}${s}`, seat(r, s, true), st, esc(v.reason.replace(/\s+/g, ' ')), md(v.reason)) : `<div class="item" style="cursor:auto"><span>${seat(r, s, true)}</span><span class="m">${st}</span></div>`;
+  }).join('')}</div>` : '';
+  if (live && diff.room !== r.id) diff = { room: r.id, text: null, loading: false };
+  const shown = live && diff.text !== null;
+  return `<section class="block">
+    ${ok ? `<h2>${tr('代码通过了，合并这个分支就行', 'Approved; merge this branch to finish')}</h2><div class="cmd"><pre translate="no">${esc(mergeCmd(c))}</pre><button data-act="copy-merge" data-id="${r.id}">${tr('复制', 'Copy')}</button></div>`
+      : done ? `<p class="m">${tr(`worktree 已删，分支 <code>${esc(c.branch)}</code> 还留着`, `The worktrees are gone; branch <code>${esc(c.branch)}</code> was kept`)}</p>` : ''}
+    <h3>${tr('任务', 'Tasks')}</h3><div class="rows">${tasks}</div>
     ${review}
-    <div class="row" style="margin-top:8px"><button id="diffBtn">${diff.loading ? tr('读取中…', 'Loading…') : diff.text === null ? tr('看改动（diff）', 'View changes (diff)') : tr('刷新 diff', 'Refresh diff')}</button>
-      ${diff.text !== null ? `<button id="diffHide">${tr('收起', 'Hide')}</button>` : ''}<span class="muted" style="font-size:12px">${tr(`集成分支相对 ${esc(c.base)} 的全部改动`, `All changes on the integration branch since ${esc(c.base)}`)}</span></div>
-    ${diff.text !== null ? `<pre class="diff">${diffHtml(diff.text)}</pre>` : ''}
-    ${chat}${userBox}`;
-  if (el._html === html) return; // unchanged: don't redraw, or the diff's scroll position and open state get reset
-  el._html = html;
-  keep(el, html);
-  $('diffBtn').onclick = () => !diff.loading && loadDiff();
-  if ($('codeChat')) $('codeChat').ontoggle = () => { chatOpen = $('codeChat').open; };
-  if ($('diffHide')) $('diffHide').onclick = () => { diff.text = null; renderCode(S.room); };
-  if ($('codeApproveBtn')) {
-    $('codeApproveBtn').onclick = () => confirm(tr('通过代码？各负责人的 worktree 和分支会被删除，只留集成分支等你合并。', "Approve the code? Each owner's worktree and branch will be deleted; only the integration branch is kept for you to merge.")) && api('approve');
-    $('codeReviseBtn').onclick = () => api('revise', { text: $('codeReviseText').value });
-  }
+    ${live ? `<div class="row" style="margin-top:16px"><button data-act="diff">${diff.loading ? tr('读取中…', 'Loading…') : shown ? tr('刷新改动', 'Refresh changes') : tr('看代码改动', 'View code changes')}</button>${shown ? `<button data-act="diff-hide" class="quiet">${tr('收起', 'Hide')}</button>` : ''}<span class="m">${rv ? esc(rv.stat) : tr(`和 ${esc(c.base)} 比`, `compared with ${esc(c.base)}`)}</span></div>
+    ${shown ? `<pre class="diff" data-scroll="diff" tabindex="0">${diffHtml(diff.text)}</pre>` : ''}` : ''}
+    ${ok ? `<div class="row" style="margin-top:16px"><button data-act="export" data-id="${r.id}">${tr('导出全文', 'Export everything')}</button></div>` : ''}</section>`;
 }
 
-// From round 1 on, everyone says in their message whether it's ready to finalize; drafting starts when all say yes
-function readyLine(r, rd) {
-  if (!Object.values(rd.msgs).some((m) => m.ready !== undefined)) return ''; // old records have no such flag
-  const yes = r.participants.filter((s) => rd.msgs[s]?.ready), no = r.participants.filter((s) => !rd.msgs[s]?.ready);
-  if (!no.length) return `<div class="flag">${tr('全员认为可以定稿 → 起草共同结论', 'Everyone thinks it is ready → drafting the joint conclusion')}</div>`;
-  return `<div class="flag">${tr('可以定稿：', 'Ready to finalize: ')}${names(yes) || tr('无', 'none')} · ${tr('还要讨论：', 'Want more discussion: ')}${names(no)}</div>`;
-}
-function roundCard(r, rd, isCur, expanded) {
-  const sm = rd.summary;
-  const label = rd.n === 0 ? tr('开场盲答', 'Opening (blind answers)') : tr(`第 ${rd.n} 轮`, `Round ${rd.n}`);
-  const old = !expanded;
-  const open = openRounds.has(rd.n);
-  const msgs = Object.entries(rd.msgs);
-  const asks = r.asks.filter((a) => a.round === rd.n);
-  const notes = r.notes.filter((x) => x.round === rd.n);
-  const counts = sm ? `<span class="cnt-ok">✓ ${sm.agreed.length}</span><span class="cnt-bad">✗ ${sm.disputes.length}</span>` : '';
-  let body = '';
-  if (sm) {
-    body += `<div class="sumnow">${esc(sm.now)}</div>
-      <div class="two">
-        <div class="agreed"><h3>${tr('已同意', 'Agreed')}</h3><ul>${sm.agreed.map((x) => `<li>${esc(x)}</li>`).join('') || `<li class="muted none">${tr('暂无', 'None yet')}</li>`}</ul></div>
-        <div class="disputes"><h3>${tr('还有分歧', 'Still disputed')}</h3><ul>${sm.disputes.map((x) => `<li>${esc(x)}</li>`).join('') || `<li class="muted none">${tr('没有', 'None')}</li>`}</ul></div>
-      </div>
-      ${sm.focus ? `<div class="focus"><b>${tr('下一轮聚焦：', 'Next round focus: ')}</b>${esc(sm.focus)}</div>` : ''}
-      ${rd.n > 0 && !sm.progress ? `<div class="flag">${tr('总结人认为这一轮没有实质进展', 'The summarizer saw no real progress this round')}</div>` : ''}
-      ${rd.n > 0 ? readyLine(r, rd) : ''}`;
-  } else if (r.phase === 'summary' && isCur) {
-    body += `<div class="muted" style="margin:6px 0">${tr(`发言齐了，${who(rd.summarizer)} 正在写总结…`, `All messages are in; ${who(rd.summarizer)} is writing the summary…`)}</div>`;
-  } else if (r.phase === 'speak' && isCur) {
-    body += `<div class="chips">${r.participants.map((s) => `<span class="chip ${rd.msgs[s] ? 'done' : ''}" ${sc(s)}>${nm(s)} ${rd.msgs[s] ? tr('已交', 'submitted') : S.waitingOn[0] === 'user' ? tr('暂停', 'paused') : tr('思考中', 'thinking')}</span>`).join('')}</div>
-      <div class="muted" style="font-size:12px">${tr('AI 之间互相看不到，齐了一起公开；你在这里能先看到。', "The AIs can't see each other's messages until all are in; you can see them here first.")}</div>`;
+function roomHtml(r) {
+  const started = !!r.code?.started, q = len(r.question);
+  const cfg = r.config, rl = roomLang(r);
+  const fromHost = r.owner?.nick === '主持会话';
+  const set = [fromHost ? '' : tr(`${esc(nickName(r.owner?.nick) || '—')} 提的`, `asked by ${esc(nickName(r.owner?.nick) || '—')}`),
+    r.host ? tr(`由一个 ${esc(r.host.app)} 会话${fromHost ? '发起并' : ''}主持`, `${fromHost ? 'started and ' : ''}hosted by a ${esc(r.host.app)} session`) : '', day(r.createdAt),
+    cfg.maxRounds ? tr(`最多 ${cfg.maxRounds} 轮`, `up to ${cfg.maxRounds} rounds`) : tr('轮数不限', 'no round limit'),
+    cfg.msgChars ? tr(`每条最多 ${cfg.msgChars} ${unitOf(rl)}`, `${cfg.msgChars} ${unitOf(rl)} per message`) : tr('长度不限', 'no length limit'),
+    rl === 'en' ? tr('英文讨论', 'in English') : tr('中文讨论', 'in Chinese'),
+    r.code ? tr(`仓库 ${esc(r.code.repo)}，基于 <code>${esc(r.code.base)}</code>`, `repo ${esc(r.code.repo)}, from <code>${esc(r.code.base)}</code>`) : ''].filter(Boolean).join(' · ');
+  const lastSum = [...r.rounds].reverse().find((x) => x.summary);
+  const notes = active(r) && !started && !r.drafts.length ? r.notes.filter((x) => x.round === r.round) : [];
+  const steps = [...r.rounds].reverse().map((rd) => roundRow(r, rd));
+  if (r.relays?.length) steps.push(relayRow(r));
+  if (started) {
+    const d = r.drafts[r.drafts.length - 1];
+    steps.unshift(row(`${r.id}/plan`, tr('实现方案', 'Plan'), tr(`第 ${d.version} 稿`, `draft ${d.version}`), '', md(d.text)));
+    if (r.code.chat.length) steps.unshift(row(`${r.id}/chat`, tr('写代码时的沟通', 'Chat while coding'), tr(`${r.code.chat.length} 条`, `${r.code.chat.length}`), '', r.code.chat.slice(-30).map((m) => `<div>${seat(r, m.seat, true)}${md(m.text)}</div>`).join('')));
   }
-  body += asks.map((a) => `<div class="aside">${who(a.seat)} ${tr('问：', 'asked: ')}${esc(a.text)}<br><b>${esc(nickName(a.by) || tr('你', 'You'))}</b> ${tr('答：', 'answered: ')}${a.answer ? esc(a.answer) : `<span class="no">${tr('等你回答', 'waiting for your answer')}</span>`}</div>`).join('');
-  body += notes.map((x) => `<div class="aside"><b>${esc(nickName(x.nick))}</b> ${tr('插话：', 'chimed in: ')}${esc(x.text)}</div>`).join('');
-  if (msgs.length) {
-    body += `<details class="raw" data-n="${rd.n}" ${!sm || openRaw.has(rd.n) ? 'open' : ''}><summary>${tr(`原话（${msgs.length} 条）`, `Messages (${msgs.length})`)}</summary>
-      ${msgs.map(([s, m]) => `<div class="msg" ${sc(s)}><div class="meta">${who(s)} · ${new Date(m.ts).toLocaleTimeString(loc())}${m.ready === undefined ? '' : m.ready ? ` · <span class="yes">${tr('可以定稿', 'ready to finalize')}</span>` : ` · <span class="no">${tr('还要讨论', 'wants more discussion')}</span>`}</div><div class="pre">${esc(m.text)}</div></div>`).join('')}</details>`;
-  }
-  return `<section class="round ${isCur ? 'cur' : ''} ${old ? 'old' : ''} ${open ? 'open' : ''}" data-n="${rd.n}">
-    <div class="rhead"><b>${label}</b> ${counts} <span class="spacer"></span>
-      ${sm ? `<span class="muted" style="font-size:12px">${tr('总结：', 'Summary: ')}${nm(sm.seat)}</span>` : ''}
-      ${old ? `<span class="muted" style="font-size:12px">${open ? tr('收起', 'Collapse') : tr('展开', 'Expand')}</span>` : ''}</div>
-    ${old && !open && sm ? `<div class="muted" style="margin-top:2px">${esc(sm.now)}</div>` : ''}
-    <div class="body">${body}</div></section>`;
-}
-const openRaw = new Set();
-
-function renderRounds(r) {
-  const el = $('rounds');
-  // Newest round on top (its summary is the current state); older ones fold into one line
-  // Expanded: the round in progress + the latest summary card (it is the current state)
-  const curN = r.phase === 'speak' || r.phase === 'summary' ? r.round : -1;
-  const list = [...r.rounds].reverse();
-  const lastSum = list.find((x) => x.summary)?.n;
-  el.innerHTML = list.map((rd) => roundCard(r, rd, rd.n === curN, rd.n === curN || rd.n === lastSum)).join('');
-  el.querySelectorAll('.round.old .rhead').forEach((h) => h.onclick = () => {
-    const n = +h.parentElement.dataset.n;
-    openRounds.has(n) ? openRounds.delete(n) : openRounds.add(n);
-    renderRounds(S.room);
-  });
-  // Remember only what the user opened/closed by hand (default-open ones aren't recorded and fold once summarized)
-  el.querySelectorAll('details.raw > summary').forEach((sm) => sm.onclick = () => setTimeout(() => { const d = sm.parentElement, n = +d.dataset.n; d.open ? openRaw.add(n) : openRaw.delete(n); }));
+  return `<h1${q > 60 ? ' class="long"' : ''}>${esc(r.question)}</h1>
+    <details class="meta" data-k="${r.id}/meta"><summary>${r.context ? tr('背景和设置', 'Background and settings') : tr('设置', 'Settings')}</summary><div class="in">${r.context ? md(r.context) : ''}<p class="m" style="margin-top:8px">${set}</p></div></details>
+    ${r.code?.error ? `<p class="bad">${tr(`仓库出错：${esc(r.code.error)}。这一场只能讨论，写不了代码。`, `Repo error: ${esc(r.code.error)}. This one can only discuss, not write code.`)}</p>` : ''}
+    ${flow(r)}
+    ${r.aborted ? `<p class="m">${tr(`${esc(nickName(r.aborted))} 取消了这一场`, `${esc(nickName(r.aborted))} cancelled this discussion`)}</p>` : ''}
+    ${statusLine(r)}
+    ${started ? codeHtml(r) : draftHtml(r)}
+    ${!started && !r.drafts.length && lastSum ? `<section class="block">${summaryHtml(r, lastSum.summary, true)}</section>` : ''}
+    ${notes.length ? `<div class="block">${notes.map(noteHtml).join('')}</div>` : ''}
+    <section class="block"><h2>${tr('讨论过程', 'How they got here')}</h2><div class="rows">${steps.join('')}</div></section>`;
 }
 
-function renderSide(r) {
-  const active = r && r.phase !== 'done';
-  $('noteBox').hidden = !active;
-  $('forceBtn').hidden = !(active && ['speak', 'vote', 'code_review'].includes(r.phase) && !S.needs.some((n) => n.kind === 'ask' || n.kind === 'stall'));
-  const el = $('queueBox');
+// ---------- Lists: queue, proposals, past discussions ----------
+// Started from an AI session: it waits until enough participants have joined
+function gather(x) {
+  const n = Object.values(S.seats).filter((s) => s.online).length;
+  return x.need && n < x.need ? tr(`到了 ${n}/${x.need} 个。在别的 AI 会话里说「加入 swarmit」，到齐自动开始`, `${n} of ${x.need} here. Say "join swarmit" in other AI sessions; it starts once everyone is here`) : '';
+}
+function queueHtml() {
   const q = S.queue;
-  const cd = S.nextAt ? `<span id="nextCd">${mmss(S.nextAt - now())}</span>` : '';
-  const nextLine = S.nextAt ? `<div class="muted" style="margin-bottom:6px">${tr(`下一场 ${cd} 后开始。`, `Next discussion starts in ${cd}.`)}</div>` : '';
-  if (!q.length) { el.hidden = !nextLine; el.innerHTML = nextLine; }
-  else {
-    el.hidden = false;
-    el.innerHTML = `<h2>${tr('排队中', 'Queue')} <span class="hint">${tr(`${q.length} 场`, `${q.length} waiting`)}</span></h2>${nextLine}` + q.map((x, i) => `<div class="qrow"><span class="muted">${i + 1}</span>
-      <span class="q" title="${esc(x.question)} —— ${esc(nickName(x.owner.nick))}">${esc(x.question)}</span>
-      <span class="row" style="gap:4px"><span class="badge">${x.lang === 'en' ? 'EN' : '中文'}</span>${i > 0 ? `<button data-id="${esc(x.id)}" class="qUp">${tr('插队', 'Move to front')}</button>` : ''}<button data-id="${esc(x.id)}" class="qDel danger">${tr('取消', 'Cancel')}</button></span></div>`).join('');
-    el.querySelectorAll('.qUp').forEach((b) => b.onclick = () => api('promote', { id: b.dataset.id }));
-    el.querySelectorAll('.qDel').forEach((b) => b.onclick = () => confirm(tr('取消这个命题？', 'Cancel this question?')) && api('cancel', { id: b.dataset.id }));
-  }
-  renderRepos();
-  const ai = S.adminInfo;
-  $('adminInfo').hidden = !ai;
-  if (ai) $('adminInfo').innerHTML = `<h2>${tr('局域网访问', 'LAN access')}</h2><div style="font-size:13px">${tr('地址：', 'Address: ')}${ai.urls.map((u) => `<code>${esc(u)}</code>`).join(' ') || `<span class="no">${tr('没找到局域网网卡', 'No LAN network adapter found')}</span>`}<br>${tr('口令：', 'Password: ')}<code>${esc(ai.password)}</code> <span class="muted">${tr('（改口令：编辑 data/config.json 后重启）', '(to change it, edit data/config.json and restart)')}</span></div>`;
+  if (!q.length) return '';
+  const cd = S.nextAt ? `<p class="m">${tr('下一场倒计时', 'Next one starts in')} <span class="nextCd" style="font-variant-numeric:tabular-nums"></span></p>` : '';
+  return `<section class="block"><h2>${q.length === 1 && gather(q[0]) ? tr('等参与者', 'Waiting for participants') : tr('排队中', 'In the queue')}</h2>${cd}<div class="rows">${q.map((x, i) => `<div class="item" style="cursor:auto;align-items:center"><span class="t" style="text-decoration:none" title="${esc(x.question)}">${esc(x.question)}</span>
+    <span class="row">${i ? `<button data-act="q-up" data-id="${esc(x.id)}">${tr('排到最前', 'Move to front')}</button>` : ''}<button data-act="q-del" data-id="${esc(x.id)}">${tr('取消', 'Cancel')}</button></span>${gather(x) ? `<span class="m s">${gather(x)}</span>` : ''}</div>`).join('')}</div></section>`;
+}
+function proposalsHtml() {
+  const ps = S.proposals || [];
+  if (!ps.length) return '';
+  const self = (S.adminInfo?.repos || []).some((x) => x.self);
+  return `<section class="block"><h2>${tr('AI 提议改进 Swarmit', 'AI proposals to improve Swarmit')}</h2>
+    <p class="m">${self ? tr('同意就排一场代码讨论来改，方案和代码都要你过目。', 'Agree and a code discussion is queued to make the change; you review both the plan and the code.') : tr('Swarmit 目录还不是 git 仓库，先在里面 git init 并提交一次，才能同意。', 'The Swarmit folder is not a git repo yet. Run git init and commit once there before you can agree.')}</p>
+    <div class="rows">${ps.map((p) => row(`p${p.id}`, esc(p.problem), `<span class="seat" style="--sc:var(--${p.seat})">${NAMES[uiLang][p.seat]}</span> ${day(p.ts)}`, esc(p.change),
+      `<h3>${tr('卡在哪', 'What got in the way')}</h3>${md(p.problem)}<h3>${tr('想怎么改', 'Proposed change')}</h3>${md(p.change)}${p.question ? `<p class="m" style="margin-top:8px">${tr(`讨论「${esc(p.question)}」时提的`, `raised while discussing "${esc(p.question)}"`)}</p>` : ''}
+      <div class="row" style="margin-top:12px">${self ? `<button data-act="p-queue" data-id="${p.id}">${tr('同意，去改', 'Agree and queue it')}</button>` : ''}<button data-act="p-dismiss" data-id="${p.id}">${tr('忽略', 'Dismiss')}</button></div>`)).join('')}</div></section>`;
+}
+function pastHtml(max) {
+  if (!history_) return `<section class="block"><p class="m">${tr('加载中…', 'Loading…')}</p></section>`;
+  const items = history_.filter((x) => x.done);
+  if (!items.length) return max ? '' : `<section class="block"><p class="m">${tr('还没有讨论过', 'No discussions yet')}</p></section>`;
+  return `<section class="block"><h2>${tr('以前的讨论', 'Past discussions')}</h2><div class="rows">${items.slice(0, max || items.length).map((x) => `<a class="item" href="#/r/${esc(x.id)}"><span class="t">${esc(x.question)}</span><span class="m">${day(x.createdAt)}</span>
+    <span class="m s">${x.aborted ? tr('已取消', 'Cancelled') : x.branch ? tr(`代码已通过，分支 ${esc(x.branch)}`, `Code approved, branch ${esc(x.branch)}`) : esc(x.gist || x.phase)}</span></a>`).join('')}</div>
+    ${max && items.length > max ? `<p style="margin-top:12px"><a href="#/all">${tr(`看全部 ${items.length} 场`, `See all ${items.length}`)}</a></p>` : ''}</section>`;
 }
 
-function render() {
-  const r = S.room;
-  renderHeader();
-  renderNeeds();
-  renderProposals();
-  renderSide(r);
-  $('empty').hidden = !!r;
-  if (!r) { $('topic').hidden = true; $('conclusion').hidden = true; $('codeBox').hidden = true; $('rounds').innerHTML = ''; $('empty').hidden = false; return; }
-  renderTopic(r);
-  renderCode(r);
-  renderConclusion(r);
-  renderRounds(r);
-}
-
-async function loadHistory() {
-  const r = await fetch('/api/archive', { headers: headers() });
-  if (!r.ok) return;
-  const items = await r.json();
-  historyLoaded = true;
-  $('historyList').innerHTML = items.length ? items.map((x) => `<div class="hrow">
-      <div title="${esc(x.question)}" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--ink)">${esc(x.question)}</div>
-      <div class="row" style="gap:6px"><span>${new Date(x.createdAt).toLocaleDateString(loc())}</span><span>${esc(nickName(x.owner?.nick) || '—')}</span><span>${esc(x.phase)}${x.current ? tr('（当前）', ' (current)') : ''}</span>
-      <span class="spacer"></span><a href="#" class="hExport" data-id="${esc(x.id)}" data-q="${esc(x.question)}">${tr('导出', 'Export')}</a></div></div>`).join('') : tr('还没有', 'None yet');
-  $('historyList').querySelectorAll('.hExport').forEach((a) => a.onclick = (e) => { e.preventDefault(); exportRoom(a.dataset.id, a.dataset.q); });
-}
-$('historyDetails').ontoggle = () => $('historyDetails').open && loadHistory();
-
+// ---------- Question form ----------
+const F = { mode: () => document.querySelector('input[name=fMode]:checked').value };
+let langTouched = false;
+const saved = (() => { try { return JSON.parse(store.get('swarmit_form') || '{}'); } catch { return {}; } })();
+if (saved.rounds) $('fRounds').value = saved.rounds;
+if (saved.max) $('fMax').value = saved.max;
+$('fRoundsInf').checked = !!saved.roundsInf; $('fMaxInf').checked = !!saved.maxInf;
+if (saved.lang) { langTouched = true; $('fLang').value = saved.lang; } else $('fLang').value = uiLang;
 let reposKey = '';
-const fMode = () => document.querySelector('input[name=fMode]:checked').value;
-function renderRepos() {
-  const rs = S.adminInfo?.repos || [];
-  const key = JSON.stringify(rs);
+function renderAsk() {
+  const code = F.mode() === 'code', lang = $('fLang').value;
+  $('fUnit').textContent = unitOf(lang);
+  $('fRounds').disabled = $('fRoundsInf').checked; $('fMax').disabled = $('fMaxInf').checked;
+  const setText = [$('fRoundsInf').checked ? tr('轮数不限', 'no round limit') : tr(`最多 ${$('fRounds').value} 轮`, `${$('fRounds').value} rounds`),
+    $('fMaxInf').checked ? tr('长度不限', 'no length limit') : tr(`每条 ${$('fMax').value} ${unitOf(lang)}`, `${$('fMax').value} ${unitOf(lang)}`), lang === 'en' ? 'English' : '中文'].join(' · ');
+  put($('setBtn'), esc(setText) + '<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>');
+  $('fStart').textContent = active(S?.room) || S?.queue.some((x) => !gather(x)) ? tr('排队', 'Add to queue') : tr('开始讨论', 'Start');
+  $('ctxBtn').hidden = !$('fContext').hidden;
+  const rs = S?.adminInfo?.repos || [], key = JSON.stringify(rs);
   if (key !== reposKey) {
-    reposKey = key;
-    const cur = $('fRepo').value;
-    $('fRepo').innerHTML = rs.map((x) => `<option value="${esc(x.name)}" title="${esc(x.path)}">${esc(x.name)}</option>`).join('');
+    reposKey = key; const cur = $('fRepo').value;
+    $('fRepo').innerHTML = rs.map((x) => `<option value="${esc(x.name)}">${esc(x.name)}</option>`).join('');
     if (rs.some((x) => x.name === cur)) $('fRepo').value = cur;
   }
-  const code = fMode() === 'code';
-  $('fCodeOpts').hidden = !code || !rs.length;
-  $('fCodeHint').hidden = !code;
+  $('codeBox').hidden = !code; $('repoRow').hidden = !rs.length;
   const repo = rs.find((x) => x.name === $('fRepo').value);
   $('fBase').placeholder = repo?.base || tr('当前分支', 'current branch');
-  const example = '<code>"repos": [{ "name": "my-app", "path": "D:/code/my-app", "base": "main" }]</code>';
-  $('fCodeHint').innerHTML = !rs.length
-    ? tr(`还没有可用的仓库。在本机 <code>data/config.json</code> 里加 ${example}，重启服务器。`, `No repos available yet. Add ${example} to <code>data/config.json</code> on this machine and restart the server.`)
-    : tr('AI 先讨论出实现方案和分工，你过目后服务器给每个负责人建一个 worktree；写完互审，你再过目代码，最后只留一个待合并分支。',
-      'The AIs first agree on an implementation plan and task split. Once you approve it, the server creates a worktree for each owner; after coding and peer review you review the code, and a single branch is left for you to merge.')
-      + (repo ? `${tr(' 路径：', ' Path: ')}<code>${esc(repo.path)}</code>` : '');
+  put($('codeHint'), !rs.length ? tr('还没有仓库。在本机的 <code>data/config.json</code> 里加一行，再重启服务器：', 'No repos yet. Add this to <code>data/config.json</code> on the host machine, then restart the server:') + '<pre>"repos": [{ "name": "my-app", "path": "D:/code/my-app", "base": "main" }]</pre>'
+    : `<code>${esc(repo?.path)}</code><br>${tr('它们先定方案和分工，你同意后才写代码。最后留一个分支等你合并。', 'They agree on a plan and who does what; coding starts only after you approve. One branch is left for you to merge.')}`);
+  const on = Object.entries(S?.seats || {}).filter(([, x]) => x.online), nameR = { lang: active(S?.room) ? roomLang(S.room) : uiLang };
+  const btn = `<button data-act="copy-join">${tr('复制加入提示', 'Copy the join prompt')}</button>`;
+  put($('connect'), !S ? '' : on.length ? `<div class="row"><span>${tr(`已连上 ${on.length} 个 AI：`, `${on.length} AI${on.length > 1 ? 's' : ''} connected: `)}${on.map(([s]) => `<span style="white-space:nowrap">${seat({ ...nameR, apps: {} }, s, true)}</span>`).join(tr('、', ', '))}</span>${btn}</div>${on.length < 2 && !S.queue.some(gather) ? `<p class="m">${tr('至少要 2 个才能开始。在另一个 AI 会话里说「加入 swarmit」。', 'At least 2 are needed to start. Say "join swarmit" in another AI session.')}</p>` : ''}`
+    : `<div class="row"><span>${tr('还没有 AI 加入。在每个 AI 会话里说一句「加入 swarmit」。', 'No AI has joined yet. Say "join swarmit" in each AI session.')}</span>${btn}</div>`);
 }
-document.querySelectorAll('input[name=fMode]').forEach((x) => x.onchange = () => S && renderRepos());
-$('fRepo').onchange = () => S && renderRepos();
-
-// Discussion language: follows the UI language until the user picks one by hand
-let fLangTouched = false;
-$('fLang').value = uiLang;
-function renderUnit() { $('fUnit').textContent = unitOf($('fLang').value); }
-$('fLang').onchange = () => { fLangTouched = true; renderUnit(); };
-
+document.querySelectorAll('input[name=fMode]').forEach((x) => { x.onchange = renderAsk; });
+$('fRepo').onchange = renderAsk;
+for (const id of ['fRounds', 'fMax', 'fRoundsInf', 'fMaxInf', 'fLang']) $(id).oninput = () => {
+  if (id === 'fLang') langTouched = true;
+  store.set('swarmit_form', JSON.stringify({ rounds: $('fRounds').value, max: $('fMax').value, roundsInf: $('fRoundsInf').checked, maxInf: $('fMaxInf').checked, ...(langTouched ? { lang: $('fLang').value } : {}) }));
+  renderAsk();
+};
+$('setBtn').onclick = () => { const b = $('setBox'); b.hidden = !b.hidden; $('setBtn').setAttribute('aria-expanded', String(!b.hidden)); };
+$('ctxBtn').onclick = () => { $('fContext').hidden = false; renderAsk(); $('fContext').focus(); };
+$('fQuestion').oninput = () => { $('askErr').textContent = ''; };
 $('fStart').onclick = async () => {
   const question = $('fQuestion').value.trim();
-  if (!question) return toast(tr('先写命题', 'Write a question first'));
-  if (await api('submit', { question, context: $('fContext').value, maxRounds: $('fRoundsInf').checked ? 0 : $('fRounds').value, msgChars: $('fMaxInf').checked ? 0 : $('fMax').value, lang: $('fLang').value, ...(fMode() === 'code' ? { mode: 'code', repo: $('fRepo').value, base: $('fBase').value.trim() } : {}) })) {
-    $('fQuestion').value = ''; $('fContext').value = ''; $('fBase').value = ''; toast(S?.room && S.room.phase !== 'done' ? tr('已提交，排队中', 'Submitted; it is in the queue') : tr('已提交', 'Submitted'));
-  }
+  if (!question) { $('askErr').textContent = tr('先写下要讨论的问题', 'Write the question first'); return $('fQuestion').focus(); }
+  if ($('fStart')._busy) return;
+  $('fStart')._busy = true;
+  if (canNotify && Notification.permission === 'default') Notification.requestPermission(); // the moment it makes sense: they will need to call you back
+  const busy = active(S?.room), ahead = (S?.queue || []).filter((x) => !gather(x)).length;
+  const ok = await api('submit', { question, context: $('fContext').value, maxRounds: $('fRoundsInf').checked ? 0 : $('fRounds').value, msgChars: $('fMaxInf').checked ? 0 : $('fMax').value, lang: $('fLang').value, ...(F.mode() === 'code' ? { mode: 'code', repo: $('fRepo').value, base: $('fBase').value.trim() } : {}) });
+  $('fStart')._busy = false;
+  if (!ok) return;
+  $('fQuestion').value = ''; $('fContext').value = ''; $('fContext').hidden = true; $('fBase').value = '';
+  toast(busy || ahead ? tr(`已排队，前面还有 ${ahead + (busy ? 1 : 0)} 场`, `Queued; ${ahead + (busy ? 1 : 0)} ahead of it`) : tr('开始了，需要你时会叫你', 'Started; you will be called when needed'));
+  if (!busy) location.hash = '#/'; else render();
 };
-for (const [box, inp] of [['fRoundsInf', 'fRounds'], ['fMaxInf', 'fMax']]) $(box).onchange = () => { $(inp).disabled = $(box).checked; };
-$('noteSend').onclick = async () => { const text = $('noteText').value.trim(); if (text && await api('note', { text })) { $('noteText').value = ''; toast(tr('已推送给所有 AI', 'Sent to all AIs')); } };
-$('forceBtn').onclick = () => confirm(tr('不等还没交的 AI，直接往下走？', "Move on without the AIs that haven't submitted?")) && api('force');
-$('cancelRoom').onclick = () => S.room && confirm(tr('取消本场讨论？记录会保留在历史里。', 'Cancel this discussion? Its record stays in History.')) && api('cancel', { id: S.room.id });
 
-setInterval(() => { if (S?.nextAt && $('nextCd')) $('nextCd').textContent = mmss(S.nextAt - now()); }, 1000);
+// ---------- Bottom bar: the only place you act on a running discussion ----------
+let needAt = 0;
+function barHtml(rt) {
+  const r = S.room, here = rt.v === 'room' && r && rt.id === r.id;
+  if (!active(r)) return ['', false];
+  const ns = S.needs;
+  if (!here) return ns.length ? [`<div class="row"><span><b>${esc(needText(ns[0]))}</b></span><span class="grow"></span><a class="btn" href="#/">${tr('去处理', 'Go there')}</a></div>`, true] : ['', false];
+  const area = (key, ph, enter) => `<textarea rows="1" maxlength="1000" data-keep="${key}" data-enter="${enter}" placeholder="${esc(ph)}" aria-label="${esc(ph)}"></textarea>`;
+  const note = `<div class="line">${area('note', tr('插一句，马上推给所有 AI', 'Chime in; every AI sees it right away'), 'note')}<button data-act="note" title="Ctrl+Enter">${tr('发送', 'Send')}</button></div>`;
+  if (!ns.length) return [note, false];
+  const order = ['ask', 'review', 'code_review', 'stall', 'alone', 'offline'];
+  const sorted = [...ns].sort((a, b) => order.indexOf(a.kind) - order.indexOf(b.kind));
+  const n = sorted[needAt % sorted.length], code = r.mode === 'code' && !r.code?.error;
+  const more = sorted.length > 1 ? ` <button data-act="need-next" class="quiet">${tr(`还有 ${sorted.length - 1} 件`, `${sorted.length - 1} more`)}</button>` : '';
+  // The host session asks the same thing; whichever is answered first counts
+  const both = r.host && S.hostOn ? tr(`主持会话（${esc(r.host.app)}）也在问你，在哪边答都行`, `The host session (${esc(r.host.app)}) is asking too; answer in either place`) : '';
+  const say = (t, sub) => { const s = [sub, both].filter(Boolean).join('<br>'); return `<div class="ask"><b>${t}</b>${more}${s ? `<div class="m">${s}</div>` : ''}</div>`; };
+  switch (n.kind) {
+    case 'ask': return [`${say(esc(needText(n)))}<div class="line wrap">${area('ans' + n.id, tr('你的回答', 'Your answer'), 'answer')}<button data-act="skip" data-id="${n.id}">${tr('让它们自己定', 'Let them decide')}</button><button class="primary" data-act="answer" data-id="${n.id}">${tr('回答', 'Answer')}</button></div>`, true];
+    case 'stall': return [`${say(tr('连续两轮没有实质进展，接下来怎么办？', 'Two rounds without real progress. What next?'))}<div class="line wrap">${area('stall' + r.round, tr('可以替它们定下某个分歧', 'You can settle a disagreement for them'), 'stall-go')}<button data-act="stall-go">${tr('继续讨论', 'Keep discussing')}</button><button class="primary" data-act="stall-final">${tr('直接写结论', 'Write the conclusion')}</button></div>`, true];
+    case 'review': { const votes = Object.entries(r.drafts[r.drafts.length - 1].votes), against = votes.filter(([, v]) => !v.agree);
+      const clip = (t) => ([...t].length > 80 ? [...t].slice(0, 80).join('') + '…' : t);
+      const sub = against.length ? against.map(([s, v]) => tr(`${nm(r, s)} 反对：${esc(clip(v.reason))}`, `${nm(r, s)} objects: ${esc(clip(v.reason))}`)).join('<br>') : votes.length ? tr('其他 AI 都同意', 'All the other AIs agree') : '';
+      return [`${say(needText(n), sub)}<div class="line wrap">${area('revise' + r.drafts.length, against.length ? tr('要改哪里？不写就按反对的理由改', 'What should change? Leave empty to follow the objections') : tr('要改哪里？', 'What should change?'), 'revise')}<button data-act="revise">${tr('让它们改', 'Ask for changes')}</button><button class="primary" data-act="approve">${code ? tr('同意，开始写代码', 'Approve, start coding') : tr('通过', 'Approve')}</button></div>`, true]; }
+    case 'code_review': return [`${say(needText(n))}<div class="line wrap">${area('codeRevise' + r.code.reviews.length, tr('要改哪里？不写就按互审意见改', 'What should change? Leave empty to follow the peer reviews'), 'revise')}<button data-act="revise">${tr('退回返工', 'Send back')}</button><button class="primary" data-act="approve-code">${tr('通过', 'Approve')}</button></div>`, true];
+    case 'offline': return [`<div class="row" style="margin-bottom:10px"><span><b>${esc(needText(n))}</b>${more}<br><span class="m">${tr('去它的应用里说「继续」，或者不带它了。', 'Say "continue" in its app, or go on without it.')}</span></span><span class="grow"></span><button data-act="remove" data-id="${n.seat}">${tr('移出这一场', 'Remove it')}</button></div>${note}`, true];
+    case 'alone': return [`<div class="row"><span><b>${esc(needText(n))}</b><br><span class="m">${tr('在另一个 AI 会话里说「加入 swarmit」。', 'Say "join swarmit" in another AI session.')}</span></span><span class="grow"></span><button class="primary" data-act="copy-join">${tr('复制加入提示', 'Copy the join prompt')}</button></div>`, true];
+  }
+  return [note, false];
+}
 
-// Switching the UI language: static texts, every card, history; the state is refetched because the server localizes phaseName / needs / errors by X-Lang
-let pollCtl = null;
-document.querySelectorAll('.langBtn').forEach((b) => b.onclick = () => {
-  uiLang = uiLang === 'zh' ? 'en' : 'zh';
-  localStorage.setItem('swarmit_lang', uiLang);
-  if (!fLangTouched) $('fLang').value = uiLang;
-  $('proposals')._html = ''; $('codeBox')._html = ''; // these compare HTML before redrawing
-  applyStatic();
-  if (S) render();
-  if (historyLoaded) loadHistory();
-  ver = 0; pollCtl?.abort(); // the pending long poll was sent with the old X-Lang
+// ---------- Draw ----------
+function render() {
+  if (!S) return;
+  const rt = route(), live = active(S.room), r = rt.v === 'room' ? roomOf(rt.id) : null, here = r && r === S.room && live;
+  for (const [id, on] of [['navNew', rt.v === 'ask'], ['navAll', rt.v === 'all']]) on ? $(id).setAttribute('aria-current', 'page') : $(id).removeAttribute('aria-current');
+  $('navAll').textContent = tr('全部讨论', 'All discussions') + (S.queue.length ? tr(`（${S.queue.length} 场排队）`, ` (${S.queue.length} queued)`) : '');
+  const askNotify = canNotify ? Notification.permission === 'default' : !audio;
+  put($('menuBody'), `<button data-act="copy-join">${tr('复制加入提示', 'Copy the join prompt')}</button>
+    <button data-act="lan">${tr('让局域网的人一起看', 'Invite people on your network')}</button>
+    ${askNotify ? `<button data-act="notify">${canNotify ? tr('开启桌面提醒', 'Enable desktop alerts') : tr('开启声音提醒', 'Enable sound alerts')}</button>` : ''}
+    <button data-act="lang">${tr('English', '中文')}</button>
+    ${r?.id ? `<button data-act="export" data-id="${esc(r.id)}">${tr('导出这一场', 'Export this discussion')}</button>` : ''}
+    ${here ? `<button data-act="cancel-room" class="bad">${tr('取消这一场', 'Cancel this discussion')}</button>` : ''}
+    <div class="who m">${esc(nickName(S.me.nick))}${S.me.local ? '' : ` <button data-act="logout" class="quiet" style="width:auto;display:inline-flex">${tr('退出登录', 'Log out')}</button>`}</div>`);
+  $('strip').hidden = !live || here;
+  if (live && !here) put($('strip'), `<span class="col"><span class="m" style="white-space:nowrap">${tr('正在讨论', 'Running')}</span><span class="t">${esc(S.room.question)}</span></span>`);
+  $('askView').hidden = rt.v !== 'ask';
+  if (rt.v === 'room') {
+    if (!r) put($('page'), `<p class="m">${tr('加载中…', 'Loading…')}</p>`);
+    else if (r.missing) put($('page'), `<h1>${tr('找不到这场讨论', 'Discussion not found')}</h1><p style="margin-top:12px"><a href="#/all">${tr('看全部讨论', 'See all discussions')}</a></p>`);
+    else if (r.old) put($('page'), md(r.old.md));
+    else put($('page'), roomHtml(r));
+    pageTitle = r?.question ? [...r.question].slice(0, 24).join('') : '';
+  } else {
+    loadHistory(); pageTitle = '';
+    if (rt.v === 'ask') renderAsk();
+    put($('page'), queueHtml() + proposalsHtml() + pastHtml(rt.v === 'ask' ? 5 : 0));
+  }
+  const [bar, call] = barHtml(rt);
+  put($('barIn'), bar); $('bar').hidden = !bar; $('bar').classList.toggle('call', call);
+  $('toast').style.bottom = $('bar').offsetHeight + 16 + 'px';
+}
+
+const val = (k) => document.querySelector(`[data-keep="${k}"]`)?.value.trim() || '';
+const barText = () => document.querySelector('#bar textarea')?.value.trim() || '';
+const byId = (id) => { const r = roomOf(id); return r?.old || r; };
+const ACT = {
+  async answer(id) { const text = val('ans' + id); if (!text) return toast(tr('先写回答', 'Write an answer first')); await api('answer', { id: +id, text }); },
+  skip: (id) => api('answer', { id: +id, text: '' }),
+  'stall-final': () => api('stall', { go: 'final', text: barText() }),
+  'stall-go': () => api('stall', { go: 'continue', text: barText() }),
+  approve: () => api('approve'),
+  revise: () => api('revise', { text: barText() }),
+  'approve-code': () => confirm(tr('通过代码？各负责人的 worktree 和分支会删掉，只留一个分支等你合并。', "Approve the code? Each owner's worktree and branch will be deleted; one branch is kept for you to merge.")) && api('approve'),
+  remove: (s) => confirm(tr(`把 ${nm(S.room, s)} 移出这一场？`, `Remove ${nm(S.room, s)} from this discussion?`)) && api('remove', { seat: s }),
+  async note() { const text = val('note'); if (!text) return toast(tr('先写一句', 'Write something first')); if (await api('note', { text })) { document.querySelector('[data-keep=note]').value = ''; toast(tr('已推给所有 AI', 'Sent to every AI')); } },
+  force: () => confirm(tr('不等还没交的，直接往下走？', 'Move on without the ones still missing?')) && api('force'),
+  'need-next': () => { needAt++; render(); },
+  'cancel-room': () => confirm(tr('取消这一场？已有的记录会留着。', 'Cancel this discussion? What they wrote so far is kept.')) && api('cancel', { id: S.room.id }),
+  'q-up': (id) => api('promote', { id }),
+  'q-del': (id) => confirm(tr('从队列里取消这个问题？', 'Remove this question from the queue?')) && api('cancel', { id }),
+  async 'p-queue'(id) { if (await api('proposal', { id: +id, go: 'queue' })) toast(tr('已排队', 'Queued')); },
+  async 'p-dismiss'(id) { if (confirm(tr('忽略这条提议？', 'Dismiss this proposal?')) && await api('proposal', { id: +id, go: 'dismiss' })) toast(tr('已忽略', 'Dismissed')); },
+  export: (id) => exportRoom(byId(id)),
+  'copy-draft': (id) => { const ds = byId(id).drafts; return copy(ds[Math.min(pick[id] ?? ds.length - 1, ds.length - 1)].text, tr('已复制结论', 'Conclusion copied')); },
+  'copy-merge': (id) => copy(mergeCmd(byId(id).code), tr('已复制合并命令', 'Merge command copied')),
+  'copy-join': () => copy(JOIN[uiLang], tr('已复制，发给每个 AI 会话', 'Copied; send it to each AI session')),
+  cmp: (id) => { cmpOn[id] = !cmpOn[id]; render(); },
+  diff: () => { if (!diff.loading) return loadDiff(); },
+  'diff-hide': () => { diff.text = null; render(); },
+  lan() {
+    const a = S.adminInfo;
+    $('lan').innerHTML = `<h2 id="lanTitle">${tr('让局域网的人一起看', 'Invite people on your network')}</h2><p class="m">${tr('他们打开地址、输入口令，就能提问、插话和过目。', 'They open the address, enter the password, and can ask, chime in and review.')}</p>
+      <dl><dt>${tr('地址', 'Address')}</dt><dd>${a.urls.map((u) => `<code>${esc(u)}</code>`).join('<br>') || tr('没找到局域网网卡', 'No network adapter found')}</dd><dt>${tr('口令', 'Password')}</dt><dd><code>${esc(a.password)}</code></dd></dl>
+      <p class="m">${tr('改口令：编辑本机的 <code>data/config.json</code>，再重启服务器。', 'To change the password, edit <code>data/config.json</code> on the host machine and restart the server.')}</p>
+      <form method="dialog" class="row" style="margin-top:16px"><button type="button" data-act="copy-lan">${tr('复制地址和口令', 'Copy address and password')}</button><button class="primary">${tr('关闭', 'Close')}</button></form>`;
+    $('lan').showModal();
+  },
+  'copy-lan': () => copy(`${S.adminInfo.urls.join('\n')}\n${tr('口令', 'Password')}${colon()}${S.adminInfo.password}`, tr('已复制', 'Copied')),
+  async notify() { wakeAudio(); beep(); if (canNotify) await Notification.requestPermission(); render(); },
+  lang() {
+    uiLang = uiLang === 'zh' ? 'en' : 'zh'; store.set('swarmit_lang', uiLang);
+    if (!langTouched) $('fLang').value = uiLang;
+    applyStatic(); render();
+    ver = 0; pollCtl?.abort(); // the pending long poll was sent with the old X-Lang
+  },
+  async logout() { await fetch('/api/logout', { method: 'POST', headers: headers(), body: '{}' }).catch(() => {}); try { localStorage.removeItem('rt_token'); } catch {} location.reload(); },
+};
+document.addEventListener('click', async (e) => {
+  const b = e.target.closest('[data-act]');
+  if (!b || b._busy || !ACT[b.dataset.act]) return;
+  if (b.closest('#menu')) $('menu').open = false;
+  b._busy = true;
+  try { await ACT[b.dataset.act](b.dataset.id); } finally { b._busy = false; }
 });
+document.addEventListener('change', (e) => { const id = e.target.dataset?.pick; if (id) { const i = +e.target.value; if (i === roomOf(id).drafts.length - 1) delete pick[id]; else pick[id] = i; render(); } });
+let sized; addEventListener('resize', () => { clearTimeout(sized); sized = setTimeout(render, 100); });
+
+function applyStatic() {
+  document.documentElement.lang = tr('zh-CN', 'en');
+  document.querySelectorAll('[data-i18n]').forEach((x) => { x.textContent = tr(...STATIC[x.dataset.i18n]); });
+  document.querySelectorAll('[data-i18n-ph]').forEach((x) => { x.placeholder = tr(...STATIC[x.dataset.i18nPh]); });
+  document.querySelectorAll('[data-i18n-aria]').forEach((x) => { x.setAttribute('aria-label', tr(...STATIC[x.dataset.i18nAria])); });
+  $('loginLang').textContent = tr('English', '中文');
+}
 applyStatic();
 
+let pollCtl = null;
 (async function poll() {
   for (;;) {
     try {
@@ -773,8 +946,12 @@ applyStatic();
       const r = await fetch('/api/state?since=' + ver, { headers: headers(), signal: pollCtl.signal });
       if (r.status === 401) { showLogin(); await new Promise((res) => { const t = setInterval(() => { if ($('login').hidden) { clearInterval(t); res(); } }, 300); }); continue; }
       const st = await r.json();
-      if (reqLang !== uiLang) { ver = 0; continue; } // language switched mid-request: refetch right away
+      if (reqLang !== uiLang) { ver = 0; continue; }
+      const prev = S?.room, was = S && route();
       S = st; ver = S.ver; skew = S.now - Date.now();
+      // Finished while you were watching: stay on its result, even when the next one starts
+      if (active(prev) && was.id === prev.id && !location.hash.startsWith('#/r/') && S.room?.id === prev.id && !active(S.room)) window.history.replaceState(null, '', '#/r/' + prev.id);
+      if (S.room && !active(S.room)) cache[S.room.id] = { room: S.room };
       alertNew(S.needs);
       render();
     } catch (e) {
@@ -783,7 +960,6 @@ applyStatic();
     }
   }
 })();
-fetch('/api/me', { headers: headers() }).then((r) => r.json()).then((m) => m.nick && loadHistory());
 </script>
 </body>
 </html>

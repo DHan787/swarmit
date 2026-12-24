@@ -2,7 +2,8 @@
 // 流程：命题 → 开场盲答 → 按轮讨论（每人每轮一条，齐了一起公开）→ 每轮一张总结卡（参与者轮流写）
 //       → 起草一份共同结论 → 其余各方投票（反对理由＝保留意见）→ 用户过目通过。
 // 需要用户的时候（AI 提问、连续两轮没进展、定稿过目、AI 掉线）讨论暂停，网页提醒。
-// - /api/agent/<tool>  给 mcp.js（每个桌面应用一个）调用 —— 只接受本机请求
+// - /api/agent/<tool>  给 mcp.js（每个 AI 会话一个）调用 —— 只接受本机请求。会话可以参加（join，占一个席位），
+//   也可以主持（host_discussion：发起讨论、盯进度、在会话里替用户转达决定，不占席位）
 // - /api/login, /api/state, /api/admin/*  给网页调用 —— 局域网可访问，需要口令；本机免口令。所有人权限相同
 // 数据：data/room.json（当前场）、queue.json、sessions.json、config.json；旧讨论归档到 data/archive/。
 import http from 'node:http';
@@ -15,12 +16,14 @@ import * as G from './git.js';
 
 const DIR = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT || 8880);
-const HOST = process.env.HOST || '0.0.0.0';
+const AUTO = process.env.SWARMIT_AUTO === '1'; // 由某个 AI 会话的 mcp.js 在后台启动的
 const WAIT_MS = Number(process.env.WAIT_MS || 45000);
 const GAP_MS = Number(process.env.GAP_MS ?? 60000); // 一场结束到下一场开始的间隔，让大家看完结果
 const OFFLINE_MS = Number(process.env.OFFLINE_MS || 5 * 60000); // 参与者多久没动静算掉线
 const JOIN_MS = Number(process.env.JOIN_MS || 120000); // 开场盲答最多等预期的 AI 多久来加入（Codex 一次 wait 最长 110 秒）
 const ONLINE_GRACE = Number(process.env.ONLINE_GRACE || 20000); // 上次调用后多久内还算在线（AI 在思考）
+const STANDBY_MS = Number(process.env.STANDBY_MIN || 30) * 60000; // 没有讨论时待命多久自动退出（待命也耗用量）
+const AUTO_EXIT_MS = Number(process.env.AUTO_EXIT_MIN || 60) * 60000; // 后台启动的服务器没人用多久后自己退出
 const DATA = process.env.DATA_DIR || path.join(DIR, 'data');
 const ARCHIVE = path.join(DATA, 'archive');
 const F = {
@@ -51,9 +54,10 @@ const L = (zh, en) => (roomLang() === 'en' ? en : zh);
 const W = (zh, en) => ((forceLang || webLang || roomLang()) === 'en' ? en : zh);
 G.setTranslator(W);
 function withAgentLang(lang, fn) {
-  const prev = agentLang;
+  const prev = [agentLang, forceLang];
   agentLang = lang;
-  try { return fn(); } finally { agentLang = prev; }
+  forceLang = null; // 被别人的请求叫醒时，不受那个请求临时指定的语言影响
+  try { return fn(); } finally { [agentLang, forceLang] = prev; }
 }
 function inLang(lang, fn) {
   const prev = forceLang;
@@ -66,7 +70,11 @@ const count = (s) => (roomLang() === 'en' ? words(s) : [...s].length);
 const lim = (n) => (n ? L(`≤${n} 字`, `≤${n} words`) : L('不限字数', 'no length limit'));
 const capped = (c) => c.maxRounds > 0 && room.round >= c.maxRounds; // 到轮数上限了
 const LOCAL_NICK = '本机';
-const who = (n) => (n === LOCAL_NICK ? L('本机', 'Host') : n); // 显示昵称：本机在英文里叫 Host
+const HOST_NICK = '主持会话'; // 主持的那个 AI 会话自己做的决定（不等了、移出掉线的……）
+const RELAY_NICK = '用户（主持转达）'; // 用户在主持会话里说的话，由主持转达
+const NICK_EN = { [LOCAL_NICK]: 'Host', [HOST_NICK]: 'Host session', [RELAY_NICK]: 'User (via the host session)' };
+const who = (n) => L(n, NICK_EN[n] || n); // 显示昵称：固定的几个在英文里有自己的叫法
+const userLabel = (n) => (n === RELAY_NICK ? who(n) : L(`用户（${who(n)}）`, `The user (${who(n)})`));
 const MAX_AUTO_DRAFTS = 3; // 有反对票时 AI 之间最多改到第几稿，之后交给用户
 const MAX_CODE_CYCLES = 3; // 代码互审有人要改时，AI 之间最多返工几轮，之后交给用户
 const STARTED = Date.now();
@@ -90,6 +98,9 @@ function writeJson(f, v) {
 const config = { ...readJson(F.config, {}) };
 delete config.agendaTimeoutMin; // 旧版的定议程时限，已不用
 if (!config.password) config.password = crypto.randomBytes(4).toString('hex');
+// 监听范围：手动启动时按 HOST（默认局域网可访问）并记下来；后台自动启动时沿用上次手动启动的范围
+const HOST = process.env.HOST || (AUTO && config.lastHost) || '0.0.0.0';
+if (!AUTO) config.lastHost = HOST;
 writeJson(F.config, config);
 if (process.env.ROUNDTABLE_PASSWORD) config.password = process.env.ROUNDTABLE_PASSWORD;
 // 代码模式能用的仓库：只能在本机的 data/config.json 里配，局域网的人只能从列表里选
@@ -127,8 +138,10 @@ let proposals = readJson(F.proposals, []); // AI 提的「改进圆桌」提议�
 const sessions = readJson(F.sessions, {}); // token -> { nick, created }
 let nextAt = null; // 下一场计划开始的时间
 let webVer = 1; // 网页版本号：任何变化（含在线状态）都 +1
-const presence = {}; // seat -> { apps:Set, lastSeen, waiting, waitMs }
+const presence = {}; // seat -> { sid, apps:Set, lastSeen, waiting, waitMs }
+const agents = new Map(); // sid -> 参加的会话，见「AI 会话与席位」
 const agentWaiters = new Set();
+const hostWaiters = new Set();
 const webWaiters = new Set();
 
 function saveRoom() { if (room) writeJson(F.room, room); }
@@ -138,6 +151,7 @@ function changed() {
   writeJson(F.queue, queue);
   writeJson(F.proposals, proposals);
   for (const w of agentWaiters) w();
+  for (const w of hostWaiters) w();
   touchWeb();
 }
 function emit(type, text, { author = null } = {}) {
@@ -159,7 +173,16 @@ const lastActive = (seat) => (presence[seat]?.waiting ? Date.now() : presence[se
 
 // ---------- 排队与场次 ----------
 
-function makeItem({ question, context = '', maxRounds, msgChars, mode, repo, base, lang }, owner) {
+// repoPath 只有主持会话能给（本机）：直接用那个目录所在的仓库，不用先在 config.json 里配
+function repoAt(dir) {
+  try {
+    G.checkRepo(dir);
+    const top = G.toplevel(dir);
+    return repos().find((r) => samePath(path.resolve(r.path), top)) || { name: path.basename(top), path: top, base: '', adhoc: true };
+  } catch (e) { if (e instanceof G.GitError) fail(e.message); throw e; }
+}
+
+function makeItem({ question, context = '', maxRounds, msgChars, mode, repo, base, lang }, owner, { repoPath = null } = {}) {
   lang = normLang(lang) || (webLang === 'en' ? 'en' : 'zh'); // 没指定就跟提交人的网页语言
   const cfg = { ...DEFAULTS };
   for (const [k, v] of Object.entries({ maxRounds, msgChars })) {
@@ -169,7 +192,7 @@ function makeItem({ question, context = '', maxRounds, msgChars, mode, repo, bas
   if (cfg.msgChars === 0) cfg.openingChars = cfg.draftChars = 0; // 字数不限：开场、发言、结论都不限
   let code = null;
   if (mode === 'code') {
-    const r = repoByName(String(repo || ''));
+    const r = repoPath ? repoAt(repoPath) : repoByName(String(repo || ''));
     if (!r) fail(W('代码模式要选一个仓库；仓库列表在本机的 data/config.json 的 repos 里配置。', 'Code mode needs a repository; the list is configured under "repos" in data/config.json on the host machine.'));
     const b = String(base || '').trim() || r.base || '';
     try {
@@ -177,7 +200,7 @@ function makeItem({ question, context = '', maxRounds, msgChars, mode, repo, bas
       if (!G.git(r.path, ['rev-parse', '--verify', '--quiet', 'HEAD^{commit}'], { allowFail: true }).ok) fail(W(`仓库「${r.name}」还没有任何提交，先在 ${r.path} 里 commit 一次。`, `Repository "${r.name}" has no commits yet. Make a first commit in ${r.path}.`));
       G.resolveCommit(r.path, b || G.currentBranch(r.path));
     } catch (e) { if (e instanceof G.GitError) fail(e.message); throw e; }
-    code = { repo: r.name, base: b || G.currentBranch(r.path) };
+    code = { repo: r.name, base: b || G.currentBranch(r.path), ...(r.adhoc ? { path: r.path } : {}) };
   }
   return {
     id: new Date().toISOString().replace(/[:.]/g, '-') + '-' + crypto.randomBytes(2).toString('hex'),
@@ -191,8 +214,12 @@ function archiveRoom() {
 
 const newRound = (n) => ({ n, msgs: {}, summarizer: null, summary: null });
 
-function startRoom(item) {
-  const prev = room?.participants || []; // 上一场的人：重启后还没重新连上，也应该等它们
+const startRoom = (item) => inLang(item.lang, () => openRoom(item)); // 可能由别的语言的请求触发，开场要用这一场的语言
+const seatsSeen = new Set(); // 服务器启动以来有人坐过的席位
+
+function openRoom(item) {
+  // 服务器刚重启：上一场的人还没重新连上，也应该等它们；连上过又走了的不等
+  const prev = Date.now() - STARTED < JOIN_MS ? (room?.participants || []).filter((s) => !seatsSeen.has(s)) : [];
   archiveRoom();
   room = {
     v: 3, id: item.id, question: item.question, context: item.context, config: item.config, owner: item.owner,
@@ -202,6 +229,7 @@ function startRoom(item) {
     asks: [], nextAskId: 1, notes: [], stall: null, stallFrom: 0,
     rev: 0, events: [], cursor: {}, apps: {}, endedAt: null, aborted: null,
     mode: item.mode || 'discuss', lang: item.lang === 'en' ? 'en' : 'zh', code: null,
+    host: item.host ? { ...item.host, cursor: 0, told: [] } : null, relays: [], // 主持会话，和它转达、处理过的事
   };
   if (item.code) room.code = initCode(item.code); // 要在 room.lang 定了之后：出错信息用本场语言
   const c = room.config;
@@ -220,12 +248,22 @@ function startRoom(item) {
   ].filter((x) => x !== null).join('\n'));
 }
 
+const onlineSeats = () => SEATS.filter(online);
+// 能开的第一场：主持发起的要等参与者到齐（need），没到齐就让后面的先开
+const nextIndex = () => queue.findIndex((q) => !q.need || onlineSeats().length >= q.need);
+
 // 当前场空闲（没有或已结束）且有人排队时，安排下一场
 function scheduleNext() {
-  if (room && room.phase !== 'done') { nextAt = null; return; }
-  if (!queue.length) { nextAt = null; return; }
-  if (!room) { startRoom(queue.shift()); nextAt = null; return; }
+  const i = isActive() ? -1 : nextIndex();
+  if (i < 0) { nextAt = null; return; }
+  if (!room) { startRoom(queue.splice(i, 1)[0]); nextAt = null; return; }
   if (!nextAt) nextAt = Math.max(Date.now(), (room.endedAt || 0) + GAP_MS);
+}
+
+// 一场结束：参加的会话从现在起重新算待命时间，再安排下一场
+function gameOver() {
+  for (const s of room.participants) { const a = agents.get(presence[s]?.sid); if (a) a.lastGame = Date.now(); }
+  scheduleNext();
 }
 
 function tick() {
@@ -233,12 +271,23 @@ function tick() {
     advance();
     if (room.phase !== 'speak') changed();
   }
-  if (nextAt && Date.now() >= nextAt && (!room || room.phase === 'done') && queue.length) {
-    nextAt = null;
-    startRoom(queue.shift());
-    changed();
+  if (!isActive() && queue.length) {
+    const before = room?.id;
+    scheduleNext();
+    if (nextAt && Date.now() >= nextAt) {
+      nextAt = null;
+      startRoom(queue.splice(nextIndex(), 1)[0]);
+    }
+    if (room?.id !== before) changed();
+  }
+  expireStandby();
+  for (const w of hostWaiters) w(); // 掉线、到齐这类随时间变的事也要告诉主持
+  if (AUTO && !isActive() && !queue.length && !onlineSeats().length && !webWaiters.size && !hostWaiters.size && Date.now() - lastUse > AUTO_EXIT_MS) {
+    console.log('没人用了，后台服务器退出。');
+    process.exit(0);
   }
 }
+let lastUse = Date.now(); // 上次有请求的时间
 
 // ---------- 讨论规则 ----------
 
@@ -330,8 +379,8 @@ function revealRound(forced) {
   const title = room.round === 0 ? L('开场答案', 'Opening answers') : L(`第 ${room.round} 轮发言`, `Round ${room.round} messages`);
   const which = room.round === 0 ? L('开场', 'the opening') : L(`第 ${room.round} 轮`, `round ${room.round}`);
   emit('reveal', L(
-    `${forced ? `用户不等了，提前公开${title}` : `${title}已全部提交，现公开`}：\n\n${parts.join('\n\n')}\n\n请${nm(r.summarizer)}写${which}总结（post_summary），其他人稍等。`,
-    `${forced ? `The user stopped waiting; revealing ${title.toLowerCase()} early` : `${title} are all in and now revealed`}:\n\n${parts.join('\n\n')}\n\n${nm(r.summarizer)}, please write the summary of ${which} (post_summary); everyone else, please wait.`));
+    `${forced ? `${forced === HOST_NICK ? '主持' : '用户'}不等了，提前公开${title}` : `${title}已全部提交，现公开`}：\n\n${parts.join('\n\n')}\n\n请${nm(r.summarizer)}写${which}总结（post_summary），其他人稍等。`,
+    `${forced ? `${forced === HOST_NICK ? 'The host' : 'The user'} stopped waiting; revealing ${title.toLowerCase()} early` : `${title} are all in and now revealed`}:\n\n${parts.join('\n\n')}\n\n${nm(r.summarizer)}, please write the summary of ${which} (post_summary); everyone else, please wait.`));
 }
 
 function formatSummary(r) {
@@ -402,7 +451,7 @@ function finish() {
   const dis = dissent.length ? '\n' + dissent.map(([s, v]) => L(`  ${nm(s)}：${v.reason}`, `  ${nm(s)}: ${v.reason}`)).join('\n') : L('无', 'none');
   emit('done', L(`用户通过了共同结论（第 ${d.version} 稿，${nm(d.seat)} 起草）：\n\n${d.text}\n\n保留意见：${dis}\n\n本场讨论结束。`,
     `The user approved the joint conclusion (draft ${d.version}, drafted by ${nm(d.seat)}):\n\n${d.text}\n\nRecorded dissent: ${dis}\n\nThis discussion is over.`));
-  scheduleNext();
+  gameOver();
 }
 
 function abort(byNick) {
@@ -413,16 +462,16 @@ function abort(byNick) {
   const kept = room.code?.worktrees?.main || room.code?.started;
   emit('done', L(`本场讨论被${who(byNick)}取消。${kept ? `已删除本场的 worktree；分支 ${room.code.branch} 等留着没删。` : ''}`,
     `${who(byNick)} cancelled this discussion.${kept ? ` Its worktrees were removed; branch ${room.code.branch} and the owner branches were kept.` : ''}`));
-  scheduleNext();
+  gameOver();
 }
 
-function removeSeat(seat, byNick) {
+function removeSeat(seat, byNick, self = false) {
   if (!room.participants.includes(seat)) fail(W(`${nm(seat)} 不在本场。`, `${nm(seat)} is not in this discussion.`));
   room.participants = room.participants.filter((s) => s !== seat);
   room.removed.push(seat);
   for (const a of pendingAsks()) if (a.seat === seat) { a.answer = L('（提问方已被移出）', '(the participant who asked was removed)'); a.by = byNick; }
   if (curDraft()) delete curDraft().votes[seat];
-  emit('removed', L(`${who(byNick)}把${nm(seat)}移出了本场（长时间没有响应）。`, `${who(byNick)} removed ${nm(seat)} from this discussion (no response for a long time).`));
+  emit('removed', self ? L(`${nm(seat)}退出了本场。`, `${nm(seat)} left this discussion.`) : L(`${who(byNick)}把${nm(seat)}移出了本场（长时间没有响应）。`, `${who(byNick)} removed ${nm(seat)} from this discussion (no response for a long time).`));
   if (!room.participants.length) { abort(byNick); return; }
   if (room.phase === 'summary' && cur().summarizer === seat) {
     cur().summarizer = pickSummarizer();
@@ -451,8 +500,8 @@ function codeTool(fn) {
   try { return fn(); } catch (e) { if (e instanceof G.GitError) fail(e.message); throw e; }
 }
 
-function initCode({ repo, base }) {
-  const r = repoByName(repo);
+function initCode({ repo, base, path: dir }) {
+  const r = dir ? { name: repo, path: dir } : repoByName(repo);
   const c = { repo, base, self: !!r?.self, repoPath: r?.path || null, baseCommit: null, slug: null, branch: null, dir: null, worktrees: {}, tasks: [], cycles: 0, reviews: [], chat: [], started: false, error: null };
   try {
     if (!r) throw new G.GitError(L(`仓库「${repo}」已不在 data/config.json 的 repos 里`, `repository "${repo}" is no longer listed under "repos" in data/config.json`));
@@ -742,7 +791,7 @@ function toCodeUser(against = []) {
 
 function codeRevise(nick, text) {
   const c = room.code;
-  const why = L(`用户（${who(nick)}）：${text || '请参考互审意见修改。'}`, `User (${who(nick)}): ${text || 'Please revise based on the review feedback.'}`);
+  const why = L(`${userLabel(nick)}：${text || '请参考互审意见修改。'}`, `${userLabel(nick)}: ${text || 'Please revise based on the review feedback.'}`);
   for (const t of c.tasks) { t.status = 'todo'; t.feedback = why; }
   c.cycles = 0;
   room.phase = 'implement';
@@ -758,7 +807,7 @@ function finishCode(nick) {
   c.finishedBy = nick;
   emit('done', L(`${who(nick)}通过了代码。各负责人的 worktree 和分支已删除，留下待合并分支 ${c.branch}（基于 ${c.base}，${count} 个提交）。\n合并：在 ${c.repoPath} 里 git merge ${c.branch}\n\n${taskStatus()}\n\n本场讨论结束。`,
     `${who(nick)} approved the code. The owners' worktrees and branches were removed; branch ${c.branch} is left to merge (based on ${c.base}, ${count} commits).\nTo merge: git merge ${c.branch} in ${c.repoPath}\n\n${taskStatus()}\n\nThis discussion is over.`));
-  scheduleNext();
+  gameOver();
 }
 
 // 导出时 r 可能是归档的旧场：调用方用 inLang(r.lang) 包着，名字也按 r 的语言
@@ -788,10 +837,13 @@ function exportCode(r) {
 
 // ---------- 给 agent 的视图 ----------
 
+const canJoinNow = (seat) => isActive() && room.phase === 'speak' && room.round === 0 && !room.removed.includes(seat);
 function pendingFor(seat) {
   if (!room) return [];
   const c = room.cursor[seat] || 0;
-  return room.events.filter((e) => e.rev > c && e.author !== seat);
+  const evts = room.events.filter((e) => e.rev > c && e.author !== seat);
+  // 没参加本场的在待命，别用每条动态叫醒它；被移出的那一条还是要让它知道
+  return isActive() && !room.participants.includes(seat) && !canJoinNow(seat) ? evts.filter((e) => e.type === 'removed' && room.removed.includes(seat)) : evts;
 }
 
 function idleText() {
@@ -848,7 +900,8 @@ function renderEvents(evts) {
   return evts.map((e) => `—— [#${e.rev}] ——\n${e.text}`).join('\n\n');
 }
 
-function waitForUpdate(seat, waitMs, res) {
+function waitForUpdate(a, waitMs, res) {
+  const seat = a.seat;
   const al = agentLang; // 之后由别的请求唤醒时，还按这个 AI 的语言（只在没有讨论时有用）
   return new Promise((resolve) => {
     const p = presence[seat];
@@ -861,6 +914,7 @@ function waitForUpdate(seat, waitMs, res) {
       resolve(text);
     };
     const check = () => {
+      if (a.bye) { finishWait(a.bye); return true; } // 散会或待命超时
       const evts = pendingFor(seat);
       if (!evts.length) return false;
       room.cursor[seat] = room.rev;
@@ -1053,18 +1107,379 @@ function handleProposal(u, { id, go }) {
   p.doneAt = Date.now();
 }
 
-async function agentCall(tool, seat, app, args, waitSec, res) {
+// ---------- AI 会话与席位 ----------
+// 每个会话启动自己的 mcp.js，带一个随机 sid，所以同一个应用开几个会话也分得开。
+// 说了「加入」（join）才有席位。席位在它离开、散会、待命超时，或掉线又没在讨论里时空出来。
+// 没带 sid 的是旧版 mcp.js：一个席位当一个会话，一调用就算加入。
+// agents: sid -> { sid, seat, app, joinedAt, lastGame, bye }；bye 是让它停下来的那句话
+
+const sidOf = (body) => (body.sid ? String(body.sid).slice(0, 64) : 'seat:' + String(body.seat || '').toUpperCase());
+const inGame = (seat) => isActive() && room.participants.includes(seat);
+const seatFree = (seat) => !inGame(seat) && !online(seat);
+const parseSeat = (x) => { const v = String(x || '').trim(); return SEAT_OF[v] || v.toUpperCase(); };
+const REJOIN = () => L('想再参加时，让用户对你说「加入 swarmit」。', 'To take part again, the user can tell you "join swarmit".');
+
+function seatIn(sid, app, seat, { cursor = null } = {}) {
+  const old = presence[seat]?.sid;
+  if (old && old !== sid) agents.delete(old);
+  const a = { sid, seat, app, lang: agentLang || 'zh', joinedAt: Date.now(), lastGame: 0, bye: null };
+  agents.set(sid, a);
+  seatsSeen.add(seat);
+  presence[seat] = { sid, apps: new Set([app]), lastSeen: Date.now(), waiting: false, waitMs: WAIT_MS };
+  if (room && cursor !== null) room.cursor[seat] = cursor;
+  return a;
+}
+
+function pickSeat(prefer) {
+  const seat = [parseSeat(prefer), ...SEATS].find((s) => SEATS.includes(s) && seatFree(s));
+  if (!seat) fail(W(`${SEATS.length} 个席位都满了，等有人退出再加入。`, `All ${SEATS.length} seats are taken; join again when someone leaves.`));
+  return seat;
+}
+
+function release(a, why) {
+  a.bye = inLang(a.lang, why);
+  if (presence[a.seat]?.sid === a.sid) delete presence[a.seat];
+  a.seat = null;
+}
+
+// 参加中的会话；服务器重启过或席位被收走时，按 mcp.js 记得的席位接回来
+function memberOf(sid, app, claim) {
+  const a = agents.get(sid);
+  if (a?.seat) return a;
+  if (hostRoom(sid) || hostItem(sid)) fail(W('你是这场讨论的主持，不参加讨论。等动态用 host_wait，转达用户的决定用 host_act。', 'You are hosting this discussion, not taking part in it. Use host_wait for news and host_act to pass on the user\'s decisions.'));
+  if (a?.bye) fail(a.bye);
+  if (!SEATS.includes(claim)) fail(W('你还没有加入 Swarmit。用户说「加入 swarmit」时先调用 join；用户要你发起讨论时调用 host_discussion。其他时候不用管 Swarmit。', 'You have not joined Swarmit. Call join when the user says "join swarmit"; call host_discussion when the user asks you to start a discussion. Otherwise ignore Swarmit.'));
+  if (!presence[claim] || seatFree(claim)) return seatIn(sid, app, claim);
+  if (inGame(claim)) fail(W('你的席位已经由另一个会话接替。停下来，不用再调用 wait_for_update。', 'Another session has taken over your seat. Stop here; no need to call wait_for_update again.'));
+  return seatIn(sid, app, pickSeat());
+}
+
+function legacyMember(sid, app, claim) {
+  const seat = String(claim || '').toUpperCase();
   if (!SEATS.includes(seat)) fail(W(`SEAT 环境变量没配好，只能是 ${SEATS.join('、')}。`, `The SEAT environment variable is not set correctly; it must be one of ${SEATS.join(', ')}.`));
-  const p = (presence[seat] ||= { apps: new Set(), lastSeen: 0, waiting: false, waitMs: WAIT_MS });
-  p.apps.add(app || 'unknown');
-  p.lastSeen = Date.now();
-  if (room && app && room.phase !== 'done') room.apps[seat] = app;
+  const holder = presence[seat]?.sid;
+  if (holder && holder !== sid && !seatFree(seat)) fail(W(`席位${nm(seat)}已经被别的会话用着。你用的是旧版 mcp.js，重启应用后再加入。`, `Seat ${nm(seat)} is in use by another session. You are running an old mcp.js; restart the app and join again.`));
+  const a = agents.get(sid);
+  return a?.seat ? a : seatIn(sid, app, seat);
+}
+
+function joinTool(sid, app, prefer, args) {
+  const mine = agents.get(sid);
+  if (hostItem(sid) || (isActive() && room.host?.sid === sid)) fail(W('这个会话正在主持，不能同时参加。让用户另开一个会话，在那里说「加入 swarmit」。', 'This session is hosting and cannot take part as well. Ask the user to open another session and say "join swarmit" there.'));
+  if (mine?.seat && presence[mine.seat]?.waiting) fail(W(`这个应用的几个会话共用一个连接，已经有一个会话以${nm(mine.seat)}的身份在参加了。同一个应用只能出一个参与者，换别的应用加入。`, `The sessions of this app share one connection, and one of them is already taking part as ${nm(mine.seat)}. This app can only provide one participant; use another app.`));
+  let a = mine;
+  const back = args.seat ? parseSeat(args.seat) : null;
+  if (back) { // 应用重启后回来：接替自己原来的席位，把本场记录从头收一遍
+    if (!inGame(back)) fail(W(`本场没有席位「${args.seat}」。不填 seat 就是正常加入。`, `There is no seat "${args.seat}" in this discussion. Leave seat out to join normally.`));
+    if (online(back) && presence[back].sid !== sid) fail(W(`${nm(back)}还在线，不能接替。`, `${nm(back)} is still online and cannot be taken over.`));
+    if (mine?.seat && mine.seat !== back) delete presence[mine.seat];
+    if (mine?.seat !== back) a = seatIn(sid, app, back, { cursor: 0 });
+  } else if (!mine?.seat) {
+    const seat = pickSeat(prefer);
+    a = seatIn(sid, app, seat, { cursor: canJoinNow(seat) ? 0 : room?.rev || 0 });
+  }
+  const seat = a.seat;
+  presence[seat].lastSeen = Date.now();
   join(seat);
-  touchWeb();
-  const n = Number(waitSec);
+  if (inGame(seat)) room.apps[seat] = app;
+  scheduleNext(); // 可能正好到齐
+  changed();
+  // 在本场里：命题和到目前为止的记录直接给它，不然它只看到「请回答」却不知道命题
+  const evts = inGame(seat) ? pendingFor(seat) : [];
+  if (evts.length) { room.cursor[seat] = room.rev; saveRoom(); }
+  const gone = isActive() && !inGame(seat) ? room.participants.filter((s) => !online(s)) : [];
+  return inLang(isActive() ? room.lang : agentLang, () => [
+    L(`你已加入 Swarmit，席位是「${NAMES.zh[seat]}」（英文讨论里显示为 ${seat}）。其他参与者也是 AI，只显示为甲、乙、丙……`,
+      `You have joined Swarmit; your seat is "${seat}" (shown as 「${NAMES.zh[seat]}」 in Chinese discussions). The other participants are AIs too, shown only as A, B, C…`),
+    L(`做法：反复调用 wait_for_update，按它返回的【现在】一段去做（发言、写总结、起草、投票、写代码、互审或继续等）。一场结束后也继续调用，等下一场；它说停再停。不要停下来问你所在应用里的用户；真需要用户拍板时用 ask_user。`,
+      `How: call wait_for_update over and over and do what its [Now] section says (speak, write a summary, draft, vote, write code, review, or keep waiting). Keep calling it after a discussion ends; stop when it tells you to. Don't stop to ask the user of the app you run in; when the user really has to decide something, use ask_user.`),
+    L(`要求：独立思考，有分歧就直说并给理由，被说服了就承认；不要透露你是哪家的模型；不要客套和复述别人的话。目标是一起得出一个结论。`,
+      `Rules: think for yourself; when you disagree, say so and give reasons; when you are persuaded, admit it. Don't reveal which company's model you are. No pleasantries, no restating what others said. The goal is to reach one conclusion together.`),
+    gone.length ? L(`（本场的${names(gone)}现在不在线。如果你就是其中之一、重启后回来的，再调用一次 join，seat 填原来的席位来接替。）`, `(${names(gone)} in this discussion ${gone.length > 1 ? 'are' : 'is'} offline. If you are one of them coming back after a restart, call join again with seat set to your old seat.)`) : null,
+    '', evts.length ? renderEvents(evts) + '\n' : null, footer(seat),
+  ].filter((x) => x !== null).join('\n'));
+}
+
+function leaveTool(a) {
+  const seat = a.seat;
+  if (inGame(seat)) {
+    removeSeat(seat, nm(seat), true);
+    if (isActive()) advance();
+  }
+  release(a, () => L(`你已退出 Swarmit，不用再调用 wait_for_update。${REJOIN()}`, `You have left Swarmit; stop calling wait_for_update. ${REJOIN()}`));
+  changed();
+  return a.bye;
+}
+
+// 待命太久就让它停下：每次等待都是一次模型调用。还有排队的（包括在等人到齐的）就不赶
+function expireStandby() {
+  const now = Date.now();
+  let any = false;
+  for (const a of agents.values()) {
+    if (!a.seat || inGame(a.seat) || queue.length || now - Math.max(a.joinedAt, a.lastGame) < STANDBY_MS) continue;
+    release(a, () => L(`待命 ${Math.round(STANDBY_MS / 60000)} 分钟没有新的讨论，自动退出。不用再调用 wait_for_update，告诉用户一声就可以停了。${REJOIN()}`, `No new discussion in ${Math.round(STANDBY_MS / 60000)} minutes of standby, so you have been signed out. Stop calling wait_for_update and tell the user. ${REJOIN()}`));
+    any = true;
+  }
+  if (any) changed();
+}
+
+// ---------- 主持 ----------
+// 用户在某个会话里下命令开讨论，那个会话就是主持：不发言、不投票、不占席位。
+// 主持自己能定的：不等没在线的、移出掉线的、没进展时继续还是定稿。
+// 必须由用户定的：回答提问、通过、要求修改、插话、取消、散会 —— 要带用户原话（user_said），记进 room.relays，网页和导出里能查到。
+//   服务器没法核实原话真是用户说的，所以才要留下来给用户查。
+// 主持会话关了讨论照常走，网页也能处理；别的会话不带 question 调 host_discussion 就能接着主持。
+
+const hostSeen = new Map(); // sid -> { waiting, lastSeen, waitMs }
+const hostOnline = () => { const p = isActive() && room.host && hostSeen.get(room.host.sid); return !!p && (p.waiting || Date.now() - p.lastSeen < p.waitMs + ONLINE_GRACE); };
+const hosted = new Map(); // sid -> 最近主持的那场 id：那场归档后还能给出结果
+const hostItem = (sid) => queue.find((q) => q.host?.sid === sid) || null;
+const hostRoom = (sid) => (room?.host?.sid === sid ? room : null);
+const hostLang = (sid, mine) => hostItem(sid)?.lang || hostRoom(sid)?.lang || mine || 'zh'; // 跟主持的那场走；没有就跟会话自己的
+const HOST_EVENTS = new Set(['summary', 'answer', 'note', 'revise', 'removed', 'implement_start', 'code_review', 'code_revise', 'done']);
+const USER_ACTIONS = ['answer', 'approve', 'revise', 'note', 'cancel', 'dismiss'];
+const OWN_ACTIONS = ['continue', 'finalize', 'move_on', 'remove', 'start'];
+const ACTION_NAMES = () => L(
+  { answer: '回答提问', approve: '通过', revise: '要求修改', note: '插话', cancel: '取消', continue: '继续讨论', finalize: '直接写结论', move_on: '不等了', remove: '移出' },
+  { answer: 'Answered', approve: 'Approved', revise: 'Asked for changes', note: 'Chimed in', cancel: 'Cancelled', continue: 'Kept discussing', finalize: 'Went to the conclusion', move_on: 'Moved on', remove: 'Removed' },
+);
+// 一条主持记录：转达的带用户原话，自己定的就写明是主持定的
+function relayText(x) {
+  const what = `${ACTION_NAMES()[x.action] || x.action}${x.seat ? L(nm(x.seat), ` ${nm(x.seat)}`) : ''}`;
+  if (!x.said) return L(`主持决定：${what}`, `Host decided: ${what}`);
+  return L(`主持转达：${what}。用户原话：「${x.said}」${x.text ? `；转达成：「${x.text}」` : ''}`, `Host passed on: ${what}. The user's words: "${x.said}"${x.text ? `; passed on as: "${x.text}"` : ''}`);
+}
+const appsOf = (seats) => seats.map((s) => `${nm(s)}${L('（', ' (')}${agents.get(presence[s]?.sid)?.app || room?.apps?.[s] || '?'}${L('）', ')')}`).join(L('、', ', '));
+
+function hostDiscussion(sid, app, args) {
+  const a = agents.get(sid);
+  if (a?.seat) { // 待命中的会话被用户叫来主持：让出席位
+    if (inGame(a.seat)) fail(W(`这个会话正以${nm(a.seat)}的身份参加讨论，不能同时主持。让用户换一个会话来主持。`, `This session is taking part in a discussion as ${nm(a.seat)} and cannot host at the same time. Ask the user to host from another session.`));
+    delete presence[a.seat];
+  }
+  agents.delete(sid);
+  if (!String(args.question || '').trim()) { // 接着主持正在进行的那场
+    if (!isActive()) fail(W('现在没有进行中的讨论。要开新的，把 question 写上。', 'There is no discussion in progress. To start one, fill in question.'));
+    const last = [...room.events].reverse().find((e) => e.type === 'summary');
+    room.host = { sid, app, cursor: last ? last.rev - 1 : 0, told: [] };
+    hosted.set(sid, room.id);
+    changed();
+    return inLang(room.lang, () => `${L(`你接手主持正在进行的讨论「${room.question}」。`, `You are now hosting the discussion in progress: "${room.question}".`)}\n${HOST_RULES()}\n\n${hostView(sid)}`);
+  }
+  if (hostItem(sid) || (isActive() && room.host?.sid === sid)) fail(W('你主持的上一场还没结束。先等它结束，或按用户的意思用 host_act 的 cancel 取消。', 'The discussion you are hosting has not ended. Wait for it to end, or cancel it with host_act cancel if the user wants that.'));
+  const code = args.mode === 'code';
+  const repo = String(args.repo || '').trim();
+  if (code && !repo) fail(W('代码模式要填 repo：仓库的绝对路径，一般就是你当前的项目目录。', 'Code mode needs repo: the absolute path of the repository, usually your current project folder.'));
+  const item = newItem({ nick: HOST_NICK }, {
+    question: args.question, context: args.context, maxRounds: args.max_rounds, msgChars: args.msg_chars,
+    mode: code ? 'code' : 'discuss', repo, base: args.base, lang: normLang(args.language) || agentLang || 'zh',
+  }, { repoPath: code && path.isAbsolute(repo) ? repo : null });
+  item.host = { sid, app };
+  item.need = Math.min(SEATS.length, Math.max(2, Math.floor(Number(args.participants)) || 2));
+  queue.push(item);
+  hosted.set(sid, item.id);
+  scheduleNext();
+  changed();
+  return inLang(item.lang, () => `${L('讨论已建好，你是主持。', 'The discussion is set up and you are the host.')}${code ? dirtyWarning(item.code) : ''}\n${HOST_RULES()}\n\n${hostView(sid)}`);
+}
+
+function dirtyWarning(code) {
+  const r = code.path || repoByName(code.repo)?.path;
+  try { if (r && G.dirty(r).length) return L(`\n注意：${r} 里有没提交的改动，参与者看到的是 ${code.base} 的最新提交，看不到这些。要讨论它们，先让用户提交。`, `\nNote: ${r} has uncommitted changes. Participants see the latest commit on ${code.base}, not those changes. If they matter, ask the user to commit first.`); } catch {}
+  return '';
+}
+
+const HOST_RULES = () => L(
+  `主持怎么做：反复调用 host_wait。有新总结就用一两句话告诉用户：同意了什么、还差什么。它说要用户决定时，停下来在会话里问用户，拿到回答再用 host_act 转达，user_said 填用户原话；不要替用户决定，也不要自己往讨论里加观点。`,
+  `How to host: call host_wait over and over. When there is a new summary, tell the user in a sentence or two what is agreed and what is still open. When it says the user has to decide, stop and ask the user in this session, then pass the answer on with host_act, putting the user's own words in user_said. Don't decide for the user, and don't add opinions of your own to the discussion.`);
+
+// 有新动态返回要给主持看的内容（可能是空串：只是状态变了），没有返回 null
+function hostNews(sid) {
+  const item = hostItem(sid);
+  if (item) {
+    const n = onlineSeats().length;
+    if (item.host.told === n) return null;
+    item.host.told = n;
+    return '';
+  }
+  const r = hostRoom(sid);
+  if (r) {
+    const h = r.host;
+    const evts = r.events.filter((e) => e.rev > h.cursor && HOST_EVENTS.has(e.type));
+    const started = !h.cursor && r.phase !== 'done';
+    const fresh = needs().filter((x) => !h.told.includes(x.key));
+    if (!evts.length && !fresh.length && !started) return null;
+    h.cursor = r.rev;
+    h.told.push(...fresh.map((x) => x.key));
+    saveRoom();
+    return [started ? L(`讨论开始了，参与者：${appsOf(r.participants) || '还没有'}。`, `The discussion has started. Participants: ${appsOf(r.participants) || 'none yet'}.`) : null, evts.length ? renderEvents(evts) : null].filter(Boolean).join('\n\n');
+  }
+  const old = hosted.has(sid) ? findRoom(hosted.get(sid)) : null; // 那场已归档，下一场都开始了
+  if (old?.v === 3) return old.events.filter((e) => e.type === 'done').map((e) => e.text).join('\n\n');
+  return fail(hosted.has(sid) ? W('你要主持的那场已经从排队里取消了。', 'The discussion you were going to host was removed from the queue.')
+    : W('你现在没有主持讨论。用户要开讨论就调用 host_discussion；要接着主持正在进行的那场，也调用它，不填 question。', 'You are not hosting a discussion. Call host_discussion when the user wants to start one; to take over the one in progress, call it without question.'));
+}
+
+// 【主持】现在该做什么
+function hostFooter(sid) {
+  const now = L('【主持】', '[Host] ');
+  const again = L('继续调用 host_wait。', 'Keep calling host_wait.');
+  const item = hostItem(sid);
+  if (item) {
+    const on = onlineSeats();
+    if (isActive()) return `${now}${L(`前面还有一场在进行（「${room.question}」），你这场在排队。告诉用户，然后${again}`, `Another discussion is still in progress ("${room.question}"); yours is queued. Tell the user, then keep calling host_wait.`)}`;
+    if (on.length >= item.need) return `${now}${L(`参与者到齐了（${appsOf(on)}），马上开始。${again}`, `Everyone is here (${appsOf(on)}); starting shortly. ${again}`)}`;
+    return `${now}${L(`在等参与者：到了 ${on.length}/${item.need}${on.length ? `（${appsOf(on)}）` : ''}。告诉用户：在别的会话里各说一句「加入 swarmit」，可以是这个应用另开的会话，也可以是 Codex 等装了 Swarmit 的应用；到齐自动开始。${on.length >= 2 ? '用户说人够了就用 host_act 的 start。' : ''}${again}`,
+      `Waiting for participants: ${on.length}/${item.need}${on.length ? ` (${appsOf(on)})` : ''}. Tell the user to say "join swarmit" in each of the other sessions: another session of this app, or Codex or any other app with Swarmit installed. It starts by itself once everyone is here. ${on.length >= 2 ? 'If the user says that is enough people, use host_act start. ' : ''}${again}`)}`;
+  }
+  const r = hostRoom(sid);
+  if (!r || r.phase === 'done') {
+    return `${now}${L('这场结束了，不用再调用 host_wait。把结论完整地告诉用户（代码场：说明分支和合并命令）。参与者还在待命，用户可以直接让你开下一场，或说「散会」（host_act 的 dismiss）让它们停下。',
+      'This discussion is over; stop calling host_wait. Give the user the full conclusion (for code: the branch and the merge command). The participants are on standby: the user can ask you to start the next discussion, or say "dismiss" (host_act dismiss) to let them stop.')}`;
+  }
+  const ns = needs();
+  const forUser = ns.filter((x) => ['ask', 'review', 'code_review'].includes(x.kind)), own = ns.filter((x) => !forUser.includes(x));
+  const out = [...own.map(hostNeed), ...forUser.map(hostNeed)];
+  if (forUser.length) out.push(L('现在停下来，在会话里问用户（问过了就等回答，不要一直调用 host_wait）。拿到回答后调用 host_act，user_said 填用户原话。用户在这个会话里已经明确说过答案的，可以直接转达那句话。',
+    'Stop now and ask the user in this session (if you already asked, wait for the answer instead of calling host_wait). Then call host_act with the user\'s own words in user_said. If the user has already stated the answer clearly in this session, you may pass that on.'));
+  else if (!own.length) out.push(L(`进行中：${phaseL()}${waitingOn().length ? `，在等${names(waitingOn())}` : ''}。${again}`, `In progress: ${phaseL()}${waitingOn().length ? `, waiting for ${names(waitingOn())}` : ''}. ${again}`));
+  else out.push(L('处理完再继续调用 host_wait。', 'Then keep calling host_wait.'));
+  return `${now}${out.join('\n')}`;
+}
+
+function hostNeed(x) {
+  switch (x.kind) {
+    case 'ask': return L(`要用户回答：${nm(x.seat)}问「${x.text}」（host_act action=answer, id=${x.id}）。`, `The user must answer: ${nm(x.seat)} asks "${x.text}" (host_act action=answer, id=${x.id}).`);
+    case 'stall': return L('你来定：连续两轮没有进展，讨论暂停。看总结里的分歧：再谈可能有变化就用 host_act 的 continue，各方都不会再变就用 finalize（分歧会如实写进结论）。', 'Your call: two rounds without progress, so the discussion is paused. Look at the disagreements in the summary: use host_act continue if more talk could change something, or finalize if nobody will move (the disagreement is recorded in the conclusion).');
+    case 'offline': return L(`你来定：${nm(x.seat)}已经 ${x.mins} 分钟没动静。${room.phase === 'implement' ? '写代码时可能是在改代码，先别急着移出。' : ''}请用户去那个会话里说「继续」，或用 host_act 的 remove 移出（seat=${x.seat}）。`, `Your call: ${nm(x.seat)} has been silent for ${x.mins} minutes. ${room.phase === 'implement' ? 'It may be busy writing code, so don\'t rush to remove it. ' : ''}Ask the user to say "continue" in that session, or remove it with host_act remove (seat=${x.seat}).`);
+    case 'alone': return L('参与者不到 2 个，开不了场。让用户在另一个会话里说「加入 swarmit」。', 'Fewer than 2 participants, so it cannot start. Ask the user to say "join swarmit" in another session.');
+    case 'review': {
+      const d = curDraft();
+      const votes = Object.entries(d.votes).map(([s, v]) => `  ${nm(s)}${L('：', ': ')}${v.agree ? L('同意', 'agrees') : L('反对', 'objects')}${v.reason ? L(`，${v.reason}`, `, ${v.reason}`) : ''}`);
+      const what = room.mode === 'code' ? L('实现方案', 'implementation plan') : L('共同结论', 'joint conclusion');
+      return [L(`要用户过目${what}（第 ${d.version} 稿）：`, `The user must review the ${what} (draft ${d.version}):`), d.text, ...(d.tasks ? [taskTable(d.tasks)] : []), L('投票：', 'Votes:'), ...votes,
+        room.mode === 'code' ? L('把方案给用户看，问是开始写代码（approve）还是要改（revise）。', 'Show the user the plan and ask whether to start coding (approve) or change it (revise).') : L('把结论给用户看，问是通过（approve）还是要改（revise）。', 'Show the user the conclusion and ask whether to approve it (approve) or change it (revise).')].join('\n');
+    }
+    case 'code_review': {
+      const c = room.code, rv = curReview();
+      const votes = Object.entries(rv.votes).map(([s, v]) => `  ${nm(s)}${L('：', ': ')}${v.agree ? L('通过', 'approves') : L('要改', 'wants changes')}${v.reason ? L(`，${v.reason}`, `, ${v.reason}`) : ''}`);
+      const reports = c.tasks.map((t) => { const p = t.reports[t.reports.length - 1]; return `  #${t.id} ${t.title}${p ? L(`：${p.summary}；测试：${p.tests || '没写'}`, `: ${p.summary}; tests: ${p.tests || 'none given'}`) : ''}`; });
+      return [L(`要用户过目代码：分支 ${c.branch}，${rv.stat}。`, `The user must review the code: branch ${c.branch}, ${rv.stat}.`), ...reports, L('互审：', 'Reviews:'), ...votes,
+        L(`在 ${c.repoPath} 里运行 git diff ${c.baseCommit.slice(0, 8)} ${c.branch} 能看到全部改动。概括给用户，问是通过（approve，只留下分支，不会自动合并）还是退回（revise）。`, `Run git diff ${c.baseCommit.slice(0, 8)} ${c.branch} in ${c.repoPath} to see all changes. Summarise them for the user and ask whether to approve (approve: only leaves the branch, nothing is merged) or send it back (revise).`)].join('\n');
+    }
+  }
+  return '';
+}
+
+const hostView = (sid) => { const n = hostNews(sid); return `${n ? n + '\n\n' : ''}${hostFooter(sid)}`; };
+
+function hostWait(sid, waitMs, res) {
+  const al = agentLang;
+  const say = (fn) => inLang(hostLang(sid, al), fn);
+  return new Promise((resolve, reject) => {
+    let timer;
+    const end = (fn) => { hostWaiters.delete(check); clearTimeout(timer); hostSeen.set(sid, { waiting: false, lastSeen: Date.now(), waitMs }); fn(); };
+    const check = () => {
+      try {
+        const text = say(() => { const news = hostNews(sid); return news === null ? null : `${news ? news + '\n\n' : ''}${hostFooter(sid)}`; });
+        if (text === null) return false;
+        end(() => resolve(text));
+      } catch (e) { end(() => reject(e)); }
+      return true;
+    };
+    if (check()) return;
+    hostWaiters.add(check);
+    res?.on('close', () => { if (!res.writableFinished && hostWaiters.has(check)) end(() => resolve(null)); });
+    timer = setTimeout(() => end(() => resolve(say(() => `${L(`（${Math.round(waitMs / 1000)} 秒内没有新动态）`, `(nothing new in ${Math.round(waitMs / 1000)} s)`)}\n\n${hostFooter(sid)}`))), waitMs);
+  });
+}
+
+function hostAct(sid, args) {
+  const action = String(args.action || '');
+  const said = typeof args.user_said === 'string' ? args.user_said.trim() : '';
+  const text = (typeof args.text === 'string' && args.text.trim()) || said;
+  if (![...USER_ACTIONS, ...OWN_ACTIONS].includes(action)) fail(W(`action 只能是 ${[...USER_ACTIONS, ...OWN_ACTIONS].join('、')}。`, `action must be one of ${[...USER_ACTIONS, ...OWN_ACTIONS].join(', ')}.`));
+  if (agents.get(sid)?.seat) fail(W('你是参与者，不是主持。想让用户决定什么，用 ask_user。', 'You are a participant, not the host. Use ask_user if the user has to decide something.'));
+  if (USER_ACTIONS.includes(action) && !said) fail(W('这一步要用户本人决定。先在会话里问用户，再把用户原话填进 user_said。', 'The user has to decide this. Ask the user in this session first, then put their own words in user_said.'));
+  if (len(said) > 1000) fail(W('user_said 不超过 1000 字。', 'user_said can be at most 1000 characters.'));
+
+  if (action === 'dismiss') return dismiss();
+  const item = hostItem(sid);
+  if (item) { // 还没开场
+    if (action === 'cancel') { queue = queue.filter((q) => q !== item); hosted.delete(sid); scheduleNext(); changed(); return L('已取消，这场没有开始。', 'Cancelled; the discussion never started.'); }
+    if (action !== 'start') fail(W('还没开场，现在只能 start（人够了直接开始）或 cancel。', 'It has not started yet; only start (begin with the people here) or cancel work now.'));
+    if (onlineSeats().length < 2) fail(W(`至少要 2 个参与者，现在到了 ${onlineSeats().length} 个。`, `At least 2 participants are needed; ${onlineSeats().length} here so far.`));
+    item.need = 2;
+    scheduleNext();
+    changed();
+    return hostView(sid);
+  }
+  const r = hostRoom(sid);
+  if (!r) fail(W('你现在没有主持讨论。', 'You are not hosting a discussion.'));
+  if (!isActive()) fail(W('这场已经结束了。', 'This discussion is already over.'));
+  const u = { nick: said ? RELAY_NICK : HOST_NICK };
+  const seat = args.seat ? parseSeat(args.seat) : null;
+  switch (action) {
+    case 'start': return fail(W('讨论已经开始了。', 'The discussion has already started.'));
+    case 'cancel': abort(u.nick); break;
+    case 'answer': {
+      const open = pendingAsks();
+      if (!args.id && open.length > 1) fail(W(`有 ${open.length} 个问题在等回答，用 id 指明是哪一个：${open.map((x) => `${x.id}（${nm(x.seat)}：${x.text}）`).join('；')}`, `${open.length} questions are waiting; say which one with id: ${open.map((x) => `${x.id} (${nm(x.seat)}: ${x.text})`).join('; ')}`));
+      roomAct(u, 'answer', { id: args.id || open[0]?.id, text });
+      break;
+    }
+    case 'continue': roomAct(u, 'stall', { go: 'continue', text: said ? text : '' }); break;
+    case 'finalize': roomAct(u, 'stall', { go: 'final', text: said ? text : '' }); break;
+    case 'move_on': {
+      const here = waitingOn().filter((s) => s !== 'user' && online(s));
+      if (here.length && !said) fail(W(`${names(here)}还在线，正在想，再等等。用户明确说不等了，就把原话填进 user_said。`, `${names(here)} ${here.length > 1 ? 'are' : 'is'} still online and thinking; give it more time. If the user said not to wait, put their words in user_said.`));
+      roomAct(u, 'force', {});
+      break;
+    }
+    case 'remove':
+      if (!seat) fail(W('seat 要填移出谁。', 'Fill in seat: who to remove.'));
+      if (!said && !needs().some((x) => x.kind === 'offline' && x.seat === seat)) fail(W(`${nm(seat)}没有掉线，你不能自己移出它。用户要求移出时，把原话填进 user_said。`, `${nm(seat)} is not offline, so you cannot remove it on your own. If the user asked for it, put their words in user_said.`));
+      roomAct(u, 'remove', { seat });
+      break;
+    default: roomAct(u, action, { text }); // approve、revise、note
+  }
+  (r.relays ||= []).push({ action, said: said || null, text: said && text !== said ? text : null, seat, ts: Date.now() });
+  changed();
+  return hostView(sid);
+}
+
+function dismiss() {
+  if (isActive()) fail(W('讨论还没结束，不能散会。问用户是等它结束，还是取消这一场（cancel）。', 'The discussion has not ended, so nobody can be dismissed yet. Ask the user whether to wait or to cancel it (cancel).'));
+  if (queue.length) fail(W(`还有 ${queue.length} 场在排队，散会后就没有参与者了。先问用户要不要在网页上取消排队。`, `${queue.length} more in the queue would be left without participants. Ask the user whether to cancel them on the web page first.`));
+  const all = [...agents.values()].filter((a) => a.seat);
+  for (const a of all) release(a, () => L(`用户散会了。不用再调用 wait_for_update，可以停了。${REJOIN()}`, `The user has ended the session. Stop calling wait_for_update; you are done. ${REJOIN()}`));
+  changed();
+  return L(`已散会：${all.length} 个参与者停止待命。下次要开讨论，让用户在各个会话里重新说「加入 swarmit」。`, `Dismissed: ${all.length} participant${all.length === 1 ? '' : 's'} released from standby. For the next discussion, the user says "join swarmit" in each session again.`);
+}
+
+async function agentCall(tool, body, res) {
+  const args = body.args && typeof body.args === 'object' ? body.args : {};
+  const app = String(body.app || '').slice(0, 40) || 'unknown';
+  const n = Number(body.wait);
   const waitMs = Number.isFinite(n) && n > 0 ? Math.min(300, Math.max(1, n)) * 1000 : WAIT_MS;
+  const sid = sidOf(body);
+  if (body.sid) {
+    if (tool.startsWith('host_')) hostSeen.set(sid, { waiting: tool === 'host_wait', lastSeen: Date.now(), waitMs });
+    if (tool === 'join') return inLang(agentLang, () => joinTool(sid, app, body.prefer, args));
+    if (tool === 'host_discussion') return inLang(agentLang, () => hostDiscussion(sid, app, args));
+    if (tool === 'host_wait') return hostWait(sid, waitMs, res);
+    if (tool === 'host_act') return inLang(hostLang(sid, agentLang), () => hostAct(sid, args));
+  }
+  const a = body.sid ? inLang(isActive() ? room.lang : agentLang, () => memberOf(sid, app, body.seat)) : legacyMember(sid, app, body.seat);
+  const seat = a.seat;
+  const p = presence[seat];
+  p.lastSeen = Date.now();
+  join(seat);
+  if (inGame(seat)) room.apps[seat] = app;
+  touchWeb();
   switch (tool) {
-    case 'wait_for_update': return waitForUpdate(seat, waitMs, res);
+    case 'wait_for_update': return waitForUpdate(a, waitMs, res);
+    case 'leave': return leaveTool(a);
     case 'post_message': return postMessage(seat, args);
     case 'post_summary': return postSummary(seat, args);
     case 'post_draft': return postDraft(seat, args);
@@ -1123,19 +1538,23 @@ function login(req, { password, nick }) {
   if (!crypto.timingSafeEqual(given, Buffer.from(pwHash(), 'hex'))) { loginFails.set(ip, [...recent, Date.now()]); fail(W('口令不对。', 'Wrong password.')); }
   nick = String(nick || '').trim();
   if (!nick || len(nick) > 20) fail(W('昵称不能为空，且不超过 20 字。', 'The nickname must be 1–20 characters.'));
-  if (nick === LOCAL_NICK) fail(W('这个昵称留给本机，换一个。', 'That nickname is reserved for the host machine; pick another.'));
+  if ([LOCAL_NICK, HOST_NICK, RELAY_NICK].includes(nick)) fail(W('这个昵称是保留的，换一个。', 'That nickname is reserved; pick another.'));
   const token = crypto.randomBytes(16).toString('hex');
   sessions[token] = { nick, created: Date.now(), pw: pwHash() };
   writeJson(F.sessions, sessions);
   return { token, nick };
 }
 
+function newItem(u, body, opt) {
+  if (typeof body.question !== 'string' || !body.question.trim()) fail(W('命题不能为空。', 'The question must not be empty.'));
+  if (len(body.question) > 2000 || len(String(body.context || '')) > 4000) fail(W('命题不超过 2000 字，背景不超过 4000 字。', 'The question can be at most 2000 characters and the context at most 4000.'));
+  return makeItem({ ...body, question: body.question.trim(), context: String(body.context || '').trim() }, { nick: u.nick }, opt);
+}
+
 function act(u, action, body) {
   switch (action) {
     case 'submit': {
-      if (typeof body.question !== 'string' || !body.question.trim()) fail(W('命题不能为空。', 'The question must not be empty.'));
-      if (len(body.question) > 2000 || len(body.context || '') > 4000) fail(W('命题不超过 2000 字，背景不超过 4000 字。', 'The question can be at most 2000 characters and the context at most 4000.'));
-      queue.push(makeItem({ ...body, question: body.question.trim(), context: String(body.context || '').trim() }, { nick: u.nick }));
+      queue.push(newItem(u, body));
       scheduleNext();
       break;
     }
@@ -1162,7 +1581,8 @@ function roomAct(u, action, body) {
   if (!isActive()) fail(W('现在没有进行中的讨论。', 'There is no discussion in progress.'));
   const text = typeof body.text === 'string' ? body.text.trim() : '';
   if (len(text) > 1000) fail(W('不超过 1000 字。', 'At most 1000 characters.'));
-  const user = L(`用户（${who(u.nick)}）`, `The user (${who(u.nick)})`);
+  const user = userLabel(u.nick);
+  const byHost = u.nick === HOST_NICK;
   switch (action) {
     case 'note': // 随时插一句，推送给所有 AI
       if (!text) fail(W('内容不能为空。', 'The text must not be empty.'));
@@ -1183,8 +1603,8 @@ function roomAct(u, action, body) {
       if (!room.stall) fail(W('现在没有暂停。', 'Nothing is paused right now.'));
       room.stall = null;
       if (text) { room.notes.push({ nick: u.nick, text, round: room.round, phase: room.phase, ts: Date.now() }); emit('note', L(`${user}指示：${text}`, `${user} instructs: ${text}`)); }
-      if (body.go === 'final') startDraft(cur().summarizer, L('用户决定直接起草结论', 'the user chose to go straight to drafting'));
-      else { room.stallFrom = room.round; emit('note', L('用户决定继续讨论。', 'The user chose to continue the discussion.')); nextRound(); }
+      if (body.go === 'final') startDraft(cur().summarizer, byHost ? L('主持决定直接起草结论', 'the host chose to go straight to drafting') : L('用户决定直接起草结论', 'the user chose to go straight to drafting'));
+      else { room.stallFrom = room.round; emit('note', byHost ? L('主持决定继续讨论。', 'The host chose to continue the discussion.') : L('用户决定继续讨论。', 'The user chose to continue the discussion.')); nextRound(); }
       break;
     }
     case 'approve':
@@ -1214,7 +1634,7 @@ function roomAct(u, action, body) {
       if (paused()) fail(W('暂停中，先处理暂停。', 'The discussion is paused; handle that first.'));
       if (room.phase === 'speak') {
         if (!Object.keys(cur().msgs).length) fail(W('还没有人提交。', 'Nobody has posted yet.'));
-        revealRound(true);
+        revealRound(u.nick);
       } else if (room.phase === 'vote') toReview();
       else if (room.phase === 'code_review') afterCodeReview(); // 只按已投的票算
       else fail(W('只有发言、投票和互审阶段可以不等。', 'You can only stop waiting while messages, votes or code reviews are being collected.'));
@@ -1253,6 +1673,14 @@ function needs() {
   return out;
 }
 
+// 主持在的时候，没进展和掉线由它处理，网页不用叫用户；主持不在了再叫
+function webNeeds() {
+  const on = hostOnline();
+  const ns = needs().map((n) => (on && ['stall', 'offline'].includes(n.kind) ? { ...n, byHost: true } : n));
+  const w = room ? waitingOn() : [];
+  return { needs: ns.filter((n) => !n.byHost), hostNeeds: ns.filter((n) => n.byHost), waitingOn: w[0] === 'user' && !ns.some((n) => !n.byHost && n.kind !== 'offline') && ns.some((n) => n.byHost && n.kind === 'stall') ? ['host'] : w };
+}
+
 function webState(u) {
   const now = Date.now();
   const seen = SEATS.filter((s) => presence[s] || room?.participants?.includes(s) || room?.apps?.[s]);
@@ -1263,17 +1691,32 @@ function webState(u) {
   return {
     // 席位名跟本场语言走（和 AI 写的内容一致）；没有讨论时跟网页语言
     ver: webVer, now, room, seats, names: NAMES[room ? roomLang() : (webLang === 'en' ? 'en' : 'zh')], nextAt,
-    phaseName: phaseName(), waitingOn: room ? waitingOn() : [], needs: needs(),
-    queue: queue.map((q) => ({ id: q.id, question: q.question, owner: q.owner, submittedAt: q.submittedAt, lang: q.lang || 'zh' })),
+    phaseName: phaseName(), ...webNeeds(), hostOn: hostOnline(),
+    queue: queue.map((q) => ({ id: q.id, question: q.question, owner: q.owner, submittedAt: q.submittedAt, lang: q.lang || 'zh', need: q.need || 0, host: q.host?.app || null })),
     proposals: proposals.filter((p) => p.status === 'open'),
     me: { nick: u.nick, local: u.local },
     adminInfo: { password: config.password, urls: lanUrls(), repos: repos().map((r) => ({ name: r.name, path: r.path, base: r.base || '', self: !!r.self })) },
   };
 }
 
+// 历史列表里的一句话结论：最后一稿里第一行不是标题的正文
+function gist(r) {
+  const lines = String(r.drafts?.[r.drafts.length - 1]?.text || '').split('\n').map((x) => x.trim()).filter(Boolean);
+  const isTitle = (x) => /^#{1,6}\s/.test(x) || /^【[^】]*】$/.test(x) || /^\*\*[^*]+\*\*$/.test(x);
+  const line = lines.find((x) => !isTitle(x)) || lines[0] || '';
+  const text = line.replace(/^([-*•>]|\d+[.、)])\s*/, '').replace(/^(结论|Conclusion)\s*[：:]\s*/i, '').replace(/\*\*|`/g, '');
+  return [...text].length > 90 ? [...text].slice(0, 90).join('') + '…' : text;
+}
+
+// 读一场讨论：当前场或存档；没有就返回 null
+function findRoom(id) {
+  if (room && room.id === id) return room;
+  return /^[\w-]+$/.test(id) ? readJson(path.join(ARCHIVE, id + '.json'), null) : null;
+}
+
 function archiveList() {
   const items = [];
-  const add = (r, current) => items.push({ id: r.id, question: r.question, owner: r.owner || null, lang: r.lang || 'zh', phase: r.v === 3 ? phaseName(r) : (r.phase === 'done' ? W('已结束', 'Finished') : r.phase), aborted: r.aborted || null, createdAt: r.createdAt, current });
+  const add = (r, current) => items.push({ id: r.id, question: r.question, owner: r.owner || null, lang: r.lang || 'zh', mode: r.mode || 'discuss', gist: gist(r), branch: r.code?.started ? r.code.branch : null, done: r.phase === 'done', phase: r.v === 3 ? phaseName(r) : (r.phase === 'done' ? W('已结束', 'Finished') : r.phase), aborted: r.aborted || null, createdAt: r.createdAt, current });
   for (const f of fs.readdirSync(ARCHIVE).filter((x) => x.endsWith('.json'))) {
     const r = readJson(path.join(ARCHIVE, f), null);
     if (r && (!room || r.id !== room.id)) add(r, false);
@@ -1295,7 +1738,7 @@ function exportV3(r) {
   const out = [`# Swarmit${C}${r.question}`, ''];
   if (r.context) out.push(`> ${r.context}`, '');
   const by = r.aborted ? L(`（被${who(r.aborted)}取消）`, ` (cancelled by ${who(r.aborted)})`) : '';
-  out.push(L(`提问人：${who(r.owner?.nick) || '—'} · ${phaseName(r)}${by} · 参与者：${r.participants.map(app).join('、')}`, `Asked by: ${who(r.owner?.nick) || '—'} · ${phaseName(r)}${by} · Participants: ${r.participants.map(app).join(', ')}`), '');
+  out.push(L(`提问人：${who(r.owner?.nick) || '—'} · ${phaseName(r)}${by} · 参与者：${r.participants.map(app).join('、')}${r.host ? ` · 主持：${r.host.app}` : ''}`, `Asked by: ${who(r.owner?.nick) || '—'} · ${phaseName(r)}${by} · Participants: ${r.participants.map(app).join(', ')}${r.host ? ` · Host session: ${r.host.app}` : ''}`), '');
   const d = r.drafts[r.drafts.length - 1];
   if (r.code) out.push(...exportCode(r));
   if (d) {
@@ -1323,6 +1766,7 @@ function exportV3(r) {
     for (const [s, m] of Object.entries(rd.msgs)) out.push(`**${app(s)}**${C}${m.text}`, '');
     out.push('</details>', '');
   }
+  if (r.relays?.length) out.push(L('## 主持记录', '## Host log'), '', ...r.relays.map((x) => `- ${relayText(x)}`), '');
   return out.join('\n');
 }
 
@@ -1366,6 +1810,7 @@ const server = http.createServer(async (req, res) => {
   // 网页请求的语言（只影响给网页看的报错和阶段名）；每个同步处理段前设、处理完清
   const al = String(req.headers['accept-language'] || '').trim(); // 没有 X-Lang 时看浏览器的首选语言；* 或空＝中文
   const lang = normLang(String(req.headers['x-lang'] || '')) || (/^[a-z]{2,3}\b/i.test(al) && !/^zh/i.test(al) ? 'en' : 'zh');
+  lastUse = Date.now();
   const asWeb = (fn) => { webLang = lang; try { return fn(); } finally { webLang = null; } };
   try {
     if (!hostOk(req)) return send(res, 421, { error: asWeb(() => W(`不认识的 Host：${req.headers.host}。用主机名访问时把它加进环境变量 ALLOWED_HOSTS。`, `Unknown Host: ${req.headers.host}. To use a host name, add it to the ALLOWED_HOSTS environment variable.`)) });
@@ -1380,14 +1825,15 @@ const server = http.createServer(async (req, res) => {
       const body = await readBody(req);
       try {
         // mcp.js 的 SWARMIT_LANG：只在没有讨论时决定回复语言（有讨论时一律用本场语言）
-        const text = await withAgentLang(normLang(body.lang), () => agentCall(p.slice('/api/agent/'.length), String(body.seat || '').toUpperCase(), body.app, body.args || {}, body.wait, res));
+        const text = await withAgentLang(normLang(body.lang), () => agentCall(p.slice('/api/agent/'.length), body, res));
         if (text === null) return; // 对方已经断开
-        return send(res, 200, { text });
+        return send(res, 200, { text, seat: agents.get(sidOf(body))?.seat || null });
       } catch (e) {
-        if (e instanceof RuleError) return send(res, 200, { text: e.message, isError: true });
+        if (e instanceof RuleError) return send(res, 200, { text: e.message, isError: true, seat: agents.get(sidOf(body))?.seat || null });
         throw e;
       }
     }
+    if (req.method === 'GET' && p === '/api/ping' && isLocal(req)) return send(res, 200, { app: 'swarmit', pid: process.pid, auto: AUTO });
     if (req.method === 'POST' && p === '/api/login') {
       const body = await readBody(req);
       try { return send(res, 200, asWeb(() => login(req, body))); }
@@ -1415,6 +1861,11 @@ const server = http.createServer(async (req, res) => {
       return send(res, 200, asWeb(() => webState(u)));
     }
     if (req.method === 'GET' && p === '/api/archive') return send(res, 200, asWeb(() => archiveList()));
+    if (req.method === 'GET' && p === '/api/room') { // 在网页里打开一场历史讨论；旧版格式只有导出文本
+      const r = findRoom(String(url.searchParams.get('id') || ''));
+      if (!r) return send(res, 404, { error: asWeb(() => W('找不到这场讨论', 'Discussion not found')) });
+      return send(res, 200, r.v === 3 ? { room: r } : { old: { id: r.id, question: r.question, createdAt: r.createdAt, md: asWeb(() => exportMd(r)) } });
+    }
     if (req.method === 'GET' && p === '/api/diff') {
       if (!room?.code?.started) return send(res, 404, { error: asWeb(() => W('本场还没有代码', 'This discussion has no code yet')) });
       try { return send(res, 200, G.diff(room.code.repoPath, room.code.baseCommit, room.code.branch), 'text/plain; charset=utf-8'); }
@@ -1442,16 +1893,30 @@ const server = http.createServer(async (req, res) => {
   }
 });
 
-// 掉线判断、倒计时要让网页刷新：每 10 秒轻推一次；排队每秒检查
-setInterval(touchWeb, 10000).unref();
-setInterval(() => { try { tick(); } catch (e) { console.error('tick 出错：', e); } }, 1000).unref();
-scheduleNext();
-if (room) changed();
+// 端口被占：如果占着的就是 Swarmit，说明已经在运行（可能是某个 AI 会话在后台启动的）
+server.on('error', async (e) => {
+  if (e.code !== 'EADDRINUSE') { console.error(e); process.exit(1); }
+  const r = await fetch(`http://127.0.0.1:${PORT}/api/ping`, { signal: AbortSignal.timeout(2000) }).then((x) => x.json()).catch(() => null);
+  if (r?.app === 'swarmit') {
+    const stop = process.platform === 'win32' ? `Stop-Process -Id ${r.pid}` : `kill ${r.pid}`;
+    console.log(`Swarmit 已经在运行${r.auto ? '（由 AI 会话在后台启动）' : ''} / already running: http://127.0.0.1:${PORT}`);
+    console.log(`  要停掉它 / to stop it: ${stop}`);
+    process.exit(0);
+  }
+  console.error(`端口 ${PORT} 被别的程序占用；换一个端口：设环境变量 PORT / port ${PORT} is in use by another program; set PORT to use a different one`);
+  process.exit(1);
+});
 
 server.listen(PORT, HOST, () => {
+  // 占到端口才开始动数据：重复启动的那个不会改到正在用的讨论
+  // 掉线判断、倒计时要让网页刷新：每 10 秒轻推一次；排队每秒检查
+  setInterval(touchWeb, 10000).unref();
+  setInterval(() => { try { tick(); } catch (e) { console.error('tick 出错：', e); } }, 1000).unref();
+  scheduleNext();
+  if (room) changed();
   console.log(`Swarmit 服务器已启动 / server started: http://127.0.0.1:${PORT}`);
   if (HOST === '0.0.0.0') {
     for (const u of lanUrls()) console.log(`  局域网地址 / LAN URL: ${u}`);
-    console.log(`  局域网口令 / LAN password: ${config.password}（在 data/config.json 里改 / change it in data/config.json）`);
+    if (!AUTO) console.log(`  局域网口令 / LAN password: ${config.password}（在 data/config.json 里改 / change it in data/config.json）`);
   }
 });

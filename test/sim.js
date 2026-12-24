@@ -26,7 +26,7 @@ fs.writeFileSync(path.join(DATA, 'room.json'), JSON.stringify({
 }));
 
 function startServer(password = 'pw', extra = {}) {
-  const p = spawn(process.execPath, ['server.js'], { cwd: ROOT, env: { ...process.env, PORT, DATA_DIR: DATA, WAIT_MS: '1500', HOST: '0.0.0.0', GAP_MS: '300', OFFLINE_MS: '2000', ONLINE_GRACE: '4000', JOIN_MS: '3000', ROUNDTABLE_PASSWORD: password, ...extra } });
+  const p = spawn(process.execPath, ['server.js'], { cwd: ROOT, env: { ...process.env, PORT, DATA_DIR: DATA, WAIT_MS: '1500', HOST: '0.0.0.0', SWARMIT_AUTOSTART: '0', GAP_MS: '300', OFFLINE_MS: '2000', ONLINE_GRACE: '4000', JOIN_MS: '3000', ROUNDTABLE_PASSWORD: password, ...extra } });
   kids.push(p);
   srv = p;
   p.stderr.on('data', (d) => process.stderr.write('[server] ' + d));
@@ -34,7 +34,7 @@ function startServer(password = 'pw', extra = {}) {
 }
 
 function agent(seat, app) {
-  const p = spawn(process.execPath, ['mcp.js'], { cwd: ROOT, env: { ...process.env, SEAT: seat, APP: app, ROUNDTABLE_URL: BASE, WAIT_SEC: '1.5' } });
+  const p = spawn(process.execPath, ['mcp.js'], { cwd: ROOT, env: { ...process.env, SEAT: seat, APP: app, ROUNDTABLE_URL: BASE, WAIT_SEC: '1.5', SWARMIT_AUTOSTART: '0' } });
   kids.push(p);
   const pending = new Map();
   let id = 0;
@@ -44,7 +44,9 @@ function agent(seat, app) {
     pending.delete(m.id);
   });
   const rpc = (method, params) => new Promise((res) => { const i = ++id; pending.set(i, res); p.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: i, method, params }) + '\n'); });
+  let joined = null; // 每个会话先加入；SEAT 只是优先席位，这里各不相同，所以一定拿得到
   const call = async (name, args = {}) => {
+    if (name !== 'join') await (joined ||= rpc('tools/call', { name: 'join', arguments: {} }));
     const r = await rpc('tools/call', { name, arguments: args });
     return { text: r.result.content[0].text, err: !!r.result.isError };
   };
@@ -86,10 +88,10 @@ try {
   // 协议握手
   const init = await A.rpc('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'sim', version: '0' } });
   assert.equal(init.result.protocolVersion, '2025-06-18');
-  assert.match(init.result.instructions, /席位是「甲」/);
+  assert.match(init.result.instructions, /只有用户提到 swarmit 时才用/); // 普通写代码的会话也会看到，不能一上来就说你是参与者
   A.notify('notifications/initialized');
   const list = await A.rpc('tools/list', {});
-  assert.deepEqual(list.result.tools.map((t) => t.name), ['wait_for_update', 'post_message', 'post_summary', 'post_draft', 'vote', 'ask_user', 'list_files', 'read_file', 'get_diff', 'submit_work', 'propose_change', 'get_board']);
+  assert.deepEqual(list.result.tools.map((t) => t.name), ['join', 'host_discussion', 'host_wait', 'host_act', 'wait_for_update', 'post_message', 'post_summary', 'post_draft', 'vote', 'ask_user', 'list_files', 'read_file', 'get_diff', 'submit_work', 'propose_change', 'leave', 'get_board']);
   assert.equal((await A.rpc('nope/method', {})).error.code, -32601);
   ok('MCP 握手、工具列表、未知方法报错');
 
@@ -277,7 +279,7 @@ try {
   assert.ok((await alice.act('submit', { question: 'Q2 alice' })).ok);
   await until(async () => (await state()).room.question === 'Q2 alice');
   const D = agent('D', 'Kimi');
-  r = await D.call('wait_for_update');
+  r = await D.call('join'); // 开场时才加入：返回里直接带命题
   assert.match(r.text, /Q2 alice/);
   assert.match(r.text, /你是丁/);
   s = await state();
@@ -385,18 +387,23 @@ try {
   assert.match(board, /丙第7轮/);
   ok('“不等了”跳过的乙不会被派去写总结（顺延给丙）；get_board 带最近公开的原话');
 
-  // ---- 等待中的连接断了，事件不能丢 ----
-  await A.call('wait_for_update'); // 先把积压的事件读完
+  // ---- 应用重启后接替自己的席位；等待中的连接断了，事件不能丢 ----
+  const raw = async (tool, args = {}, signal) => (await fetch(`${BASE}/api/agent/${tool}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ sid: 'restarted', app: 'Codex', wait: 5, args }), signal })).json();
+  assert.match((await raw('join', { seat: '甲' })).text, /还在线，不能接替/);
+  await until(async () => !(await state()).seats.B.online, 9000);
+  const back = await raw('join', { seat: '乙' });
+  assert.equal(back.seat, 'B');
+  assert.match(back.text, /丙第7轮/); // 本场记录从头给一遍
+  assert.match(back.text, /你是乙/);
   const ac = new AbortController();
-  const dropped = fetch(`${BASE}/api/agent/wait_for_update`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ seat: 'A', app: 'Claude', wait: 5 }), signal: ac.signal }).catch(() => 'aborted');
-  await until(async () => (await state()).seats.A.waiting);
+  const dropped = raw('wait_for_update', {}, ac.signal).catch(() => 'aborted');
+  await until(async () => (await state()).seats.B.waiting);
   ac.abort();
   assert.equal(await dropped, 'aborted');
-  await until(async () => !(await state()).seats.A.waiting);
+  await until(async () => !(await state()).seats.B.waiting);
   assert.ok((await admin('note', { text: '断线后的插话' })).ok);
-  r = await A.call('wait_for_update');
-  assert.match(r.text, /断线后的插话/);
-  ok('wait_for_update 的连接断了就撤掉等待，之后的事件下次照样收到');
+  assert.match((await raw('wait_for_update')).text, /断线后的插话/);
+  ok('重启后的会话能接替掉线的席位并拿到全部记录，在线的不能抢；wait_for_update 的连接断了，之后的事件下次照样收到');
 
   // ---- 安全：跨站请求、DNS rebinding、反向代理、退出登录、改口令 ----
   const post = (url, headers, body = '{}') => fetch(url, { method: 'POST', headers, body });
@@ -647,7 +654,7 @@ try {
     enAgent.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {} } }) + '\n');
     enAgent.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/list', params: {} }) + '\n');
   });
-  assert.match(enInit[0].result.instructions, /your seat is "E"/);
+  assert.match(enInit[0].result.instructions, /only when the user mentions swarmit/);
   assert.match(enInit[1].result.tools.find((t) => t.name === 'post_message').description, /^Speak/);
   enAgent.kill();
   // 中文网页提交缺命题：中文报错；X-Lang: en：英文报错
@@ -698,6 +705,22 @@ try {
   assert.match(enMd, /Asked by: Host/);
   assert.doesNotMatch(enMd, /[\u4e00-\u9fff]/);
   ok('英文讨论：SWARMIT_LANG=en 的工具说明；报错跟网页语言；英文浏览器提交就是英文场；按词数限长；AI 看到的和导出全是英文');
+
+  // ---- 网页打开历史讨论 ----
+  const enRoom = (await state()).room;
+  const rj = async (id, base = BASE) => { const x = await fetch(`${base}/api/room?id=${encodeURIComponent(id)}`); return { status: x.status, ...(await x.json()) }; };
+  assert.equal((await rj(enRoom.id)).room.question, 'Monolith or microservices?');
+  const past = await (await fetch(`${BASE}/api/archive`)).json();
+  const enItem = past.find((x) => x.id === enRoom.id), oldItem = past.find((x) => x.id === 'old-1');
+  assert.equal(enItem.gist, 'Start with a monolith on one box.');
+  assert.equal(enItem.done, true);
+  const codeItem = past.find((x) => x.branch); // 代码场给出待合并分支
+  assert.match(codeItem.branch, /^swarmit\//);
+  assert.equal((await rj(codeItem.id)).room.code.branch, codeItem.branch);
+  assert.match((await rj(oldItem.id)).old.md, /旧版的讨论/); // 旧版格式只给导出文本
+  for (const bad of ['', 'nope', '../config', '..\\config']) assert.equal((await rj(bad)).status, 404, bad);
+  assert.equal((await rj(enRoom.id, LAN)).status, 401);
+  ok('网页能按 id 打开历史讨论（含旧版格式）；列表带一句结论和待合并分支；乱写的 id 404，没登录 401');
 
   console.log(`\n全部通过（${step} 项）`);
 } catch (e) {
