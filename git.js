@@ -58,8 +58,8 @@ export function branchExists(repoPath, branch) {
 // 列出某个提交里的文件（可限定目录），最多 limit 个
 export function listFiles(repoPath, rev, dir = '', limit = 2000) {
   const d = cleanPath(dir);
-  const out = git(repoPath, ['ls-tree', '-r', '--name-only', rev, '--', ...(d ? [d] : [])]);
-  const all = out.split('\n').filter(Boolean);
+  const out = git(repoPath, ['ls-tree', '-r', '-z', '--name-only', rev, '--', ...(d ? [d] : [])]);
+  const all = out.split('\0').filter(Boolean);
   return { files: all.slice(0, limit), total: all.length };
 }
 
