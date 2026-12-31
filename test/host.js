@@ -165,7 +165,10 @@ try {
   fs.mkdirSync(path.join(REPO, 'src'), { recursive: true });
   const git = (...a) => { const r = spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...a], { cwd: REPO, encoding: 'utf8' }); assert.equal(r.status, 0, r.stderr); return r.stdout; };
   git('init', '-q', '-b', 'main');
+  git('config', 'core.quotePath', 'true');
+  const unicodePath = 'src/说明.txt';
   fs.writeFileSync(path.join(REPO, 'src', 'a.txt'), 'one\n');
+  fs.writeFileSync(path.join(REPO, unicodePath), '使用说明\n');
   git('add', '-A'); git('commit', '-q', '-m', 'init');
   fs.writeFileSync(path.join(REPO, 'src', 'a.txt'), 'two\n'); // 没提交的改动
   await host.no('host_discussion', { question: 'x', mode: 'code' }, /repo/);
@@ -177,6 +180,9 @@ try {
   assert.equal(s.room.code.repo, 'my-app');
   assert.equal(s.room.code.error, null);
   assert.match(await codex.must('read_file', { path: 'src/a.txt' }), /one/);
+  const [, ...files] = (await codex.must('list_files', { path: 'src' })).split('\n');
+  assert.deepEqual(files, ['src/a.txt', unicodePath]);
+  assert.match(await codex.must('read_file', { path: files[1] }), /使用说明/);
   const lan = await (await fetch(`${BASE}/api/admin/submit`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ question: 'x', mode: 'code', repo: REPO }) })).json();
   assert.match(lan.error, /选一个仓库/); // 网页不能随便指定目录
   t = await host.must('host_act', { action: 'cancel', user_said: '先不做了' });
